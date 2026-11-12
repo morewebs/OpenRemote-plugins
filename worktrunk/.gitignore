@@ -1,0 +1,4 @@
+# Built here by build.sh on macOS and Linux; Windows' build is committed
+# under bin/windows-x64/, as the catalog installs it from this folder.
+bin/worktrunk-plugin
+program/target/

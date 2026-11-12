@@ -66,6 +66,36 @@
           ]
         }
       }
+    },
+    {
+      "name": "worktrunk",
+      "displayName": "Worktrunk",
+      "description": "Git worktrees for your agents, through Worktrunk (wt): agents list, create, switch, merge and remove worktrees and hand work to a new chat in its own worktree; a Worktrees view and composer button; Worktrunk installed and kept up to date from the view.",
+      "version": "0.1.0",
+      "author": {
+        "name": "moreweb",
+        "url": "https://moreweb.space"
+      },
+      "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/worktrunk",
+      "license": "AGPL-3.0-only",
+      "category": "development",
+      "keywords": [
+        "worktrunk",
+        "git",
+        "worktree",
+        "parallel-agents"
+      ],
+      "source": "./worktrunk",
+      "metadata": {
+        "openremote": {
+          "runtime": "process",
+          "powers": [
+            "run_programs",
+            "agent_tools",
+            "network"
+          ]
+        }
+      }
     }
   ]
 }
