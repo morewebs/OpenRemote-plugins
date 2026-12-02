@@ -89,6 +89,7 @@
       "source": "./worktrunk",
       "metadata": {
         "openremote": {
+          "icon": "./worktrunk/icon.png",
           "runtime": "process",
           "powers": [
             "run_programs",
