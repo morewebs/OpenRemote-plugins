@@ -83,7 +83,8 @@
         "worktrunk",
         "git",
         "worktree",
-        "parallel-agents"
+        "parallel-agents",
+        "new"
       ],
       "source": "./worktrunk",
       "metadata": {
