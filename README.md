@@ -1,4 +1,4 @@
-﻿# OpenRemote Plugins
+﻿# RMA Plugins
 
-Official plugins for [OpenRemote](https://github.com/morewebs/OpenRemote). Each plugin lives in its own subdirectory.
+Official plugins for [RMA](https://github.com/morewebs/RMA). Each plugin lives in its own subdirectory.
 

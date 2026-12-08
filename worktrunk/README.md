@@ -1,7 +1,7 @@
-# Worktrunk for OpenRemote
+# Worktrunk for RMA
 
 Git worktrees for your agents, through [Worktrunk](https://worktrunk.dev)
-(`wt`). OpenRemote's official Worktrunk plugin.
+(`wt`). RMA's official Worktrunk plugin.
 
 - **Agents** list, create, switch, merge and remove worktrees, and hand a
   piece of work to a new chat in its own worktree (`worktrunk__start_chat`).
@@ -22,10 +22,10 @@ new command is reachable with `help` and `run`.
 ```
 
 On Windows the built program is already here (`bin/windows-x64/`), so
-OpenRemote installs it straight from this catalog: Plugins > Discover >
+RMA installs it straight from this catalog: Plugins > Discover >
 Worktrunk. On macOS and Linux, run `./build.sh` first, then Plugins >
 install from a folder. Worktrunk itself is optional at install: the view
-installs it if it's missing. Needs an OpenRemote with process plugin pages
+installs it if it's missing. Needs an RMA with process plugin pages
 (`openremote.program.request`) for the view and the button; the tools work
 without them.
 

@@ -1,8 +1,8 @@
 # PROTOCOL.md - the driver protocol this plugin speaks
 
-This is the contract between OpenRemote and `freebuff-driver.exe`. It is
+This is the contract between RMA and `freebuff-driver.exe`. It is
 written so that a third party can write their own harness plugin against it
-without reading OpenRemote's source, and so that this plugin's own behaviour is
+without reading RMA's source, and so that this plugin's own behaviour is
 checkable line by line.
 
 Two versions are in play and they are different things:
@@ -366,7 +366,7 @@ are developing a driver of your own. It changes no event.
 
 This is what was measured on Freebuff CLI 0.2.35. It is internal to the CLI and
 may move in any release; when it does, this plugin needs an update, not
-OpenRemote.
+RMA.
 
 ```
 ~/.config/manicode/

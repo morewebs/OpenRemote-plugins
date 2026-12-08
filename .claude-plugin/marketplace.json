@@ -5,14 +5,14 @@
     "url": "https://moreweb.space"
   },
   "metadata": {
-    "description": "OpenRemote's official plugins, each reviewed by moreweb before it is listed.",
+    "description": "RMA's official plugins, each reviewed by moreweb before it is listed.",
     "version": "0.1.0"
   },
   "plugins": [
     {
       "name": "freebuff",
       "displayName": "Freebuff",
-      "description": "Freebuff CLI as an OpenRemote harness: run Freebuff directly in OpenRemote with streaming, tools, and approvals.",
+      "description": "Freebuff CLI as an RMA harness: run Freebuff directly in RMA with streaming, tools, and approvals.",
       "version": "0.1.0",
       "author": {
         "name": "moreweb",

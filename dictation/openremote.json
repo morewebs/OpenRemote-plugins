@@ -44,7 +44,7 @@
         "key": "prompt",
         "type": "string",
         "label": "Words to expect",
-        "help": "Names and terms to spell your way, like OpenRemote or Tauri.",
+        "help": "Names and terms to spell your way, like RMA or Tauri.",
         "default": ""
       },
       {

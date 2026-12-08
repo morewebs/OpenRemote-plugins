@@ -1,8 +1,8 @@
 # The Worktrunk plugin
 
-OpenRemote's official plugin for [Worktrunk](https://worktrunk.dev)
+RMA's official plugin for [Worktrunk](https://worktrunk.dev)
 (`wt`, github.com/max-sixty/worktrunk), the git worktree manager built for
-running agents in parallel. It lives in this folder of OpenRemote's plugin
+running agents in parallel. It lives in this folder of RMA's plugin
 catalog (OpenRemote-plugins, `.claude-plugin/marketplace.json`).
 
 ## What it is for
@@ -145,21 +145,21 @@ Windows, which is committed so the catalog installs on Windows as it is.
 The program's tests (`cargo test` in `program/`) run the program over
 stdio against a fake `wt` that records every command line; set
 `WORKTRUNK_TEST_BIN` to a real Worktrunk to also run it for real. The
-OpenRemote's `e2e_plugin_examples` installs it from a copy of this catalog
-(it finds this repository beside OpenRemote's, or at
+RMA's `e2e_plugin_examples` installs it from a copy of this catalog
+(it finds this repository beside RMA's, or at
 `OPENREMOTE_PLUGINS_DIR`).
 
-## What OpenRemote gained for it
+## What RMA gained for it
 
 - **A process plugin's pages run in the console**: its sidebar views and
   composer buttons, in the same sandboxed frame as a JavaScript plugin's,
   reaching its program through `openremote.program.request(name, params)`
   (`POST /plugins/{id}/request`, `ui/request` to the program). Chats and
   the network stay with the program, which the daemon gates
-  ([js-api.md](https://github.com/morewebs/OpenRemote/blob/main/docs/plugins/js-api.md)).
+  ([js-api.md](https://github.com/morewebs/RMA/blob/main/docs/plugins/js-api.md)).
 - **A tool call says which harness and model the asking chat runs**
   (`chat.harness`, `chat.model`), so a tool can start a chat like it
-  ([protocol.md](https://github.com/morewebs/OpenRemote/blob/main/docs/plugins/protocol.md)).
+  ([protocol.md](https://github.com/morewebs/RMA/blob/main/docs/plugins/protocol.md)).
 - **Every chat shows its git branch**, and a linked worktree says whose:
   `POST /git/places`, read from git's own files, this device's console
   only.

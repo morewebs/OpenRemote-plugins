@@ -1,10 +1,10 @@
-# OpenRemote Freebuff harness plugin
+# RMA Freebuff harness plugin
 
-Freebuff CLI as a harness inside [OpenRemote](../OpenRemote). It ships as an
-OpenRemote plugin: the plugin folder declares a harness, and this folder's own
-driver process translates between OpenRemote's driver protocol and Freebuff.
+Freebuff CLI as a harness inside [RMA](../OpenRemote). It ships as an
+RMA plugin: the plugin folder declares a harness, and this folder's own
+driver process translates between RMA's driver protocol and Freebuff.
 
-Nothing Freebuff-specific lives in OpenRemote's source. Remove this folder and
+Nothing Freebuff-specific lives in RMA's source. Remove this folder and
 the harness is gone.
 
 ```
@@ -41,9 +41,9 @@ resolves the real executable instead.
 
 ## Install
 
-Install it as an OpenRemote plugin, from this folder or from its git URL, then
+Install it as an RMA plugin, from this folder or from its git URL, then
 enable it. The harness appears in New chat as **Freebuff**. Nothing needs a
-daemon restart: OpenRemote re-probes the harness list when a plugin declaring a
+daemon restart: RMA re-probes the harness list when a plugin declaring a
 harness is installed, enabled, disabled, removed or updated.
 
 Checking the probe by hand:
@@ -120,7 +120,7 @@ Two things worth knowing:
 
 The picker is read from the screen and the chat is read from Freebuff's private
 store, so both are measured behaviour rather than a published contract. When a
-release moves something, this plugin needs an update and OpenRemote does not.
+release moves something, this plugin needs an update and RMA does not.
 The fixable parts, in the order they show up:
 
 * **The store moved.** `%USERPROFILE%\.config\manicode\projects\` is internal to
@@ -176,7 +176,7 @@ reads the picker's marked row first and reports it in `initialized`; a chat is
 moved only when the model it was asked for differs from that row. A resumed chat
 re-applies the model the chat stored, through the same verified switch, so
 resuming never silently changes what a chat runs. There is no restore on
-shutdown: that would be a second TUI drive inside OpenRemote's three-second stop
+shutdown: that would be a second TUI drive inside RMA's three-second stop
 deadline, and a resume already puts the chat back on its own model.
 
 Where Freebuff keeps that state, and whether a driver-made pick carries to the
@@ -243,5 +243,5 @@ the chat simply did not show it for that turn.
 ## License
 
 Not set yet: the repository ships no license file, and that is a decision for
-its owner. OpenRemote itself is AGPL-3.0. Harness names and marks belong to
+its owner. RMA itself is AGPL-3.0. Harness names and marks belong to
 their owners; this plugin is not affiliated with Freebuff.

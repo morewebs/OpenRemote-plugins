@@ -2,7 +2,7 @@
   "api": 1,
   "name": "freebuff",
   "version": "0.2.0",
-  "description": "Freebuff CLI as an OpenRemote harness",
+  "description": "Freebuff CLI as an RMA harness",
   "runtime": "process",
   "powers": ["run_programs", "network"],
   "harness": {
