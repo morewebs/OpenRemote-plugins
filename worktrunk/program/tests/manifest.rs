@@ -15,12 +15,15 @@ fn manifest() -> Value {
 }
 
 #[test]
-fn it_asks_only_for_the_network_beyond_what_a_process_plugin_with_tools_has() {
+fn it_asks_only_for_the_powers_a_process_plugin_with_tools_and_updates_needs() {
     let m = manifest();
-    // Running programs and agent tools come with a process plugin that has
-    // tools; the network is for looking up and downloading Worktrunk
-    // releases. No chats are read.
-    assert_eq!(m["powers"], json!(["network"]));
+    // Explicitly declare the full power set matching the catalog entry:
+    // running programs (wt), agent tools, and the network (looking up and
+    // downloading Worktrunk releases). No chats are read and no microphone.
+    assert_eq!(
+        m["powers"],
+        json!(["run_programs", "agent_tools", "network"])
+    );
     assert_eq!(m["runtime"], "process");
     assert!(m.get("harness").is_none());
 }
@@ -29,7 +32,10 @@ fn it_asks_only_for_the_network_beyond_what_a_process_plugin_with_tools_has() {
 fn its_program_is_its_own_file_never_one_from_path() {
     let m = manifest();
     assert_eq!(m["entry"]["command"], "bin/worktrunk-plugin");
-    assert_eq!(m["entry"]["windows"]["command"], "bin/windows-x64/worktrunk-plugin.exe");
+    assert_eq!(
+        m["entry"]["windows"]["command"],
+        "bin/windows-x64/worktrunk-plugin.exe"
+    );
     assert!(
         env!("CARGO_BIN_EXE_worktrunk-plugin").ends_with(if cfg!(windows) {
             "worktrunk-plugin.exe"
@@ -129,6 +135,10 @@ fn the_catalog_lists_it_with_what_it_asks_for() {
     )
     .unwrap();
     assert_eq!(entry["version"], manifest()["version"]);
+    assert_eq!(
+        entry["metadata"]["openremote"]["powers"],
+        manifest()["powers"]
+    );
     assert_eq!(plugin["version"], manifest()["version"]);
 }
 
@@ -138,5 +148,8 @@ fn windows_runs_the_committed_build() {
     // openremote.json names must be in it.
     let m = manifest();
     let exe = m["entry"]["windows"]["command"].as_str().unwrap();
-    assert!(folder().join(exe).is_file(), "{exe} is committed (run build.sh on Windows)");
+    assert!(
+        folder().join(exe).is_file(),
+        "{exe} is committed (run build.sh on Windows)"
+    );
 }

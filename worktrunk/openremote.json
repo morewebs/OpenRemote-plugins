@@ -8,7 +8,7 @@
     "command": "bin/worktrunk-plugin",
     "windows": { "command": "bin/windows-x64/worktrunk-plugin.exe" }
   },
-  "powers": ["network"],
+  "powers": ["run_programs", "agent_tools", "network"],
   "contributes": {
     "tools": [
       {

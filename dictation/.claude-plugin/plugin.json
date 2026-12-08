@@ -6,8 +6,8 @@
     "name": "moreweb",
     "url": "https://moreweb.space"
   },
-  "homepage": "https://github.com/morewebs/RMA/tree/main/examples/plugins/dictation",
-  "repository": "https://github.com/morewebs/RMA",
+  "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/dictation",
+  "repository": "https://github.com/morewebs/OpenRemote-plugins",
   "license": "AGPL-3.0-only",
   "keywords": ["dictation", "voice", "speech-to-text", "whisper", "openremote"]
 }
