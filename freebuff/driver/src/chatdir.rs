@@ -186,11 +186,11 @@ mod tests {
         fs::create_dir_all(root.join("my-app")).unwrap();
         fs::create_dir_all(root.join("other")).unwrap();
 
-        let found = project_dir(&root, Path::new("C:\\src\\my-app"));
+        let found = project_dir(&root, Path::new("src/my-app"));
         assert_eq!(found, Some(root.join("my-app")));
 
         // A directory with no matching project is not guessed at.
-        assert_eq!(project_dir(&root, Path::new("C:\\src\\nowhere")), None);
+        assert_eq!(project_dir(&root, Path::new("src/nowhere")), None);
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -203,7 +203,7 @@ mod tests {
             // NTFS resolves the name case-insensitively, so either path shape
             // is a correct answer here; what matters is that it points at the
             // store's own directory.
-            let found = project_dir(&root, Path::new("C:\\src\\my-app")).unwrap();
+            let found = project_dir(&root, Path::new("src/my-app")).unwrap();
             assert_eq!(
                 found.canonicalize().unwrap(),
                 canonical.canonicalize().unwrap(),
@@ -222,7 +222,7 @@ mod tests {
         let known = known_ids(&root);
 
         let newer = touch_chat(&root, "my-app", "2026-10-31T20-33-15.026Z");
-        let found = find_started_chat(&root, Path::new("C:\\src\\my-app"), started, &known, None);
+        let found = find_started_chat(&root, Path::new("src/my-app"), started, &known, None);
         assert_eq!(found.map(|c| c.dir), Some(newer));
         let _ = fs::remove_dir_all(&root);
     }
@@ -236,7 +236,7 @@ mod tests {
 
         let found = find_started_chat(
             &root,
-            Path::new("C:\\src\\my-app"),
+            Path::new("src/my-app"),
             SystemTime::now(),
             &known,
             None,
@@ -253,7 +253,7 @@ mod tests {
         let known = known_ids(&root);
 
         let created = touch_chat(&root, "unrelated", "2026-10-31T21-00-00.000Z");
-        let found = find_started_chat(&root, Path::new("C:\\src\\my-app"), started, &known, None);
+        let found = find_started_chat(&root, Path::new("src/my-app"), started, &known, None);
         assert_eq!(found.map(|c| c.dir), Some(created));
         let _ = fs::remove_dir_all(&root);
     }
@@ -267,7 +267,7 @@ mod tests {
 
         let found = find_started_chat(
             &root,
-            Path::new("C:\\src\\my-app"),
+            Path::new("src/my-app"),
             SystemTime::now(),
             &known,
             Some("2026-10-30T01-00-00.000Z"),
@@ -285,7 +285,7 @@ mod tests {
 
         let found = find_started_chat(
             &root,
-            Path::new("C:\\src\\my-app"),
+            Path::new("src/my-app"),
             SystemTime::now(),
             &known,
             Some("2026-10-30T01-00-00.000Z"),
@@ -299,7 +299,7 @@ mod tests {
         let missing = std::env::temp_dir().join("freebuff-driver-chatdir-does-not-exist");
         let found = find_started_chat(
             &missing,
-            Path::new("C:\\src\\my-app"),
+            Path::new("src/my-app"),
             SystemTime::now(),
             &HashSet::new(),
             None,

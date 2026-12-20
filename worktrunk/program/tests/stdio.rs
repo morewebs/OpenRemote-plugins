@@ -13,13 +13,10 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 fn fake_wt() -> PathBuf {
-    // Cargo builds the examples beside the test binaries for `cargo test`.
-    let deps = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf();
-    let dir = deps.parent().unwrap().join("examples");
+    // The built plugin is in the profile output directory; Cargo may
+    // keep test executables under a separate build directory.
+    let plugin = Path::new(env!("CARGO_BIN_EXE_worktrunk-plugin"));
+    let dir = plugin.parent().unwrap().join("examples");
     let name = if cfg!(windows) {
         "fake_wt.exe"
     } else {

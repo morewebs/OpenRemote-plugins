@@ -243,5 +243,5 @@ the chat simply did not show it for that turn.
 ## License
 
 Not set yet: the repository ships no license file, and that is a decision for
-its owner. RMA itself is AGPL-3.0. Harness names and marks belong to
+its owner. RMA itself is Apache-2.0. Harness names and marks belong to
 their owners; this plugin is not affiliated with Freebuff.
