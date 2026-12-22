@@ -2,6 +2,10 @@
 
 Official plugin catalog for [RMA](https://github.com/morewebs/RMA) (repository `morewebs/OpenRemote-plugins`). Each plugin lives in its own top-level folder and is listed in `.claude-plugin/marketplace.json`.
 
+## When the plugin SDK falls short
+
+We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a limitation because RMA's plugin SDK or plugin host lacks a feature, implement that feature there, then build the plugin on it. Do not work around the gap or cut the plugin down to fit.
+
 ## Catalog contract
 
 - `.claude-plugin/marketplace.json` is the single index read by RMA's Discover view (`metadata.openremote` carries RMA-specific `runtime`, `powers`, and optional `icon`).
