@@ -1,0 +1,13 @@
+{
+  "name": "hindsight",
+  "version": "0.1.0",
+  "description": "Memory across chats through Hindsight: recall before each message, save after each turn, and recall, reflect and remember tools.",
+  "author": {
+    "name": "moreweb",
+    "url": "https://moreweb.space"
+  },
+  "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/hindsight",
+  "repository": "https://github.com/morewebs/OpenRemote-plugins",
+  "license": "AGPL-3.0-only",
+  "keywords": ["hindsight", "memory", "recall", "openremote"]
+}

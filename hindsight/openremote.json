@@ -1,0 +1,91 @@
+{
+  "api": 1,
+  "name": "hindsight",
+  "version": "0.1.0",
+  "description": "Memory across chats through Hindsight: agents recall what was said about a project in earlier chats, and each conversation is saved to the project's memory bank.",
+  "runtime": "process",
+  "entry": {
+    "command": "bin/hindsight-plugin",
+    "windows": { "command": "bin/windows-x64/hindsight-plugin.exe" }
+  },
+  "powers": ["run_programs", "read_chats", "agent_tools", "network"],
+  "contributes": {
+    "hooks": ["turn_start", "turn_end"],
+    "tools": [
+      {
+        "name": "recall",
+        "description": "Search this project's memory of earlier chats (Hindsight) and get the matching facts. Use it when you need to know what was decided, tried or preferred before.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "What to look for, in plain words." }
+          },
+          "required": ["query"]
+        },
+        "read_only": true,
+        "timeout_secs": 60
+      },
+      {
+        "name": "reflect",
+        "description": "Ask a question and get an answer that Hindsight works out from this project's memory. Slower than recall; use it when the facts need to be weighed or summed up.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "The question to answer from memory." }
+          },
+          "required": ["query"]
+        },
+        "read_only": true,
+        "timeout_secs": 180
+      },
+      {
+        "name": "remember",
+        "description": "Save one fact, decision or preference to this project's memory, for later chats. Write it so it makes sense on its own.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "content": { "type": "string", "description": "What to remember." }
+          },
+          "required": ["content"]
+        },
+        "timeout_secs": 60
+      }
+    ],
+    "settings": [
+      {
+        "key": "server_url",
+        "type": "string",
+        "label": "Hindsight server",
+        "help": "The address of a Hindsight server you already run, or of Hindsight Cloud (https://api.hindsight.ai). Use https for a server on another computer. This plugin does not install or start one.",
+        "default": "http://localhost:8888"
+      },
+      {
+        "key": "api_key",
+        "type": "secret",
+        "label": "API key",
+        "help": "Sent only to the server above. Leave empty if your server asks for none."
+      },
+      {
+        "key": "bank",
+        "type": "string",
+        "label": "Memory bank",
+        "help": "{gitProject} is the git repository's name, the same for all its worktrees; {project} is the chat's folder name. The default is the one Hindsight's coding agent integrations use, so memory is shared with them.",
+        "default": "coding-agent::{gitProject}"
+      },
+      {
+        "key": "recall",
+        "type": "boolean",
+        "label": "Recall automatically",
+        "help": "Before each message, look up what earlier chats said about it and hand that to the agent.",
+        "default": true
+      },
+      {
+        "key": "save",
+        "type": "boolean",
+        "label": "Save conversations automatically",
+        "help": "After each turn, save your message and the reply to the project's memory bank.",
+        "default": true
+      }
+    ]
+  }
+}
