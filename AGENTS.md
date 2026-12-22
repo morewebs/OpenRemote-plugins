@@ -17,6 +17,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 
 - `dictation/` — JavaScript composer plugin (`dictation.js`, `openremote.json`).
 - `freebuff/` — Process harness plugin; Rust driver crate at `freebuff/driver/`.
+- `hindsight/` - Process tool and turn hook plugin for Hindsight memory; standalone Rust crate at `hindsight/program/`.
 - `worktrunk/` — Process tool & view plugin; standalone Rust crate at `worktrunk/program/` plus UI pages in `worktrunk/ui/`.
 
 ## Verification
@@ -28,6 +29,7 @@ node scripts/check-catalog.mjs
 
 # Rust crates (each is its own workspace)
 (cd freebuff/driver && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
+(cd hindsight/program && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 (cd worktrunk/program && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 ```
 

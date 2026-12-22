@@ -98,6 +98,37 @@
           ]
         }
       }
+    },
+    {
+      "name": "hindsight",
+      "displayName": "Hindsight",
+      "description": "Memory across chats through a Hindsight server you run or Hindsight Cloud: agents recall what was said about a project before, each conversation is saved to its memory bank, and recall, reflect and remember tools.",
+      "version": "0.1.0",
+      "author": {
+        "name": "moreweb",
+        "url": "https://moreweb.space"
+      },
+      "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/hindsight",
+      "license": "AGPL-3.0-only",
+      "category": "productivity",
+      "keywords": [
+        "hindsight",
+        "memory",
+        "recall",
+        "context"
+      ],
+      "source": "./hindsight",
+      "metadata": {
+        "openremote": {
+          "runtime": "process",
+          "powers": [
+            "run_programs",
+            "read_chats",
+            "agent_tools",
+            "network"
+          ]
+        }
+      }
     }
   ]
 }

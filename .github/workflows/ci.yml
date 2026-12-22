@@ -29,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        crate: [freebuff/driver, worktrunk/program]
+        crate: [freebuff/driver, hindsight/program, worktrunk/program]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
