@@ -12,7 +12,7 @@
     {
       "name": "freebuff",
       "displayName": "Freebuff",
-      "description": "Freebuff CLI as an RMA harness: run Freebuff directly in RMA with streaming, tools, and approvals.",
+      "description": "Use the Freebuff coding agent in RMA. Windows only. Needs Freebuff installed (npm install -g freebuff) and signed in (freebuff login). Freebuff runs its tools without asking first.",
       "version": "0.3.0",
       "author": {
         "name": "moreweb",
@@ -20,10 +20,10 @@
       },
       "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/freebuff",
       "license": "MIT",
-      "category": "harness",
+      "category": "apps",
       "keywords": [
         "freebuff",
-        "harness",
+        "app",
         "agent",
         "cli"
       ],
@@ -41,8 +41,8 @@
     {
       "name": "dictation",
       "displayName": "Dictation",
-      "description": "Speak into the composer: a microphone button that writes what you say at the cursor, through any OpenAI-compatible transcription service (OpenAI's own, another provider's, or a whisper server on your computer).",
-      "version": "0.1.0",
+      "description": "Speak into the composer: a microphone button that writes what you say at the cursor, through any OpenAI-compatible transcription service (OpenAI's own, another provider's, or a whisper server on your computer). OpenAI's needs your own API key.",
+      "version": "0.1.1",
       "author": {
         "name": "moreweb",
         "url": "https://moreweb.space"
@@ -95,40 +95,6 @@
             "run_programs",
             "agent_tools",
             "network"
-          ]
-        }
-      }
-    },
-    {
-      "name": "hindsight",
-      "displayName": "Hindsight",
-      "description": "Memory across chats through a Hindsight server you run or Hindsight Cloud: agents recall what was said about a project before, each conversation is saved to its memory bank, and recall, reflect and remember tools.",
-      "version": "0.1.0",
-      "author": {
-        "name": "moreweb",
-        "url": "https://moreweb.space"
-      },
-      "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/hindsight",
-      "license": "AGPL-3.0-only",
-      "category": "productivity",
-      "keywords": [
-        "hindsight",
-        "memory",
-        "recall",
-        "context"
-      ],
-      "source": "./hindsight",
-      "metadata": {
-        "openremote": {
-          "runtime": "process",
-          "powers": [
-            "run_programs",
-            "read_chats",
-            "agent_tools",
-            "network"
-          ],
-          "requires": [
-            "turn_hooks"
           ]
         }
       }

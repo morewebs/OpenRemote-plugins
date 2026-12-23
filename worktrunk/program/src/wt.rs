@@ -569,7 +569,7 @@ impl Wt {
             }
         }
         let mut msg = String::from(
-            "Worktrunk is not installed on this computer, or OpenRemote can't find it. Open the Worktrunk view (Plugins in the sidebar) to install it, or set its full path under Settings > Plugins > Worktrunk.",
+            "Worktrunk is not installed on this computer, or RMA can't find it. Open the Worktrunk view (Plugins in the sidebar) to install it, or set its full path under Settings > Plugins > Worktrunk.",
         );
         if !refused.is_empty() {
             msg.push_str(" Passed over: ");

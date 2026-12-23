@@ -1,6 +1,6 @@
 # RMA-plugins
 
-Official plugin catalog for [RMA](https://github.com/morewebs/RMA) (repository `morewebs/OpenRemote-plugins`). Each plugin lives in its own top-level folder and is listed in `.claude-plugin/marketplace.json`.
+Official plugin catalog for [RMA](https://github.com/morewebs/RMA) (repository `morewebs/OpenRemote-plugins`). Each plugin lives in its own top-level folder and is listed in `.claude-plugin/marketplace.json`, once every RMA release people run can install it or says why not. A folder left out of the catalog is still held to the release checks.
 
 ## When the plugin SDK falls short
 
@@ -19,7 +19,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 
 - `dictation/` — JavaScript composer plugin (`dictation.js`, `openremote.json`).
 - `freebuff/` — Process harness plugin; Rust driver crate at `freebuff/driver/`.
-- `hindsight/` - Process tool and turn hook plugin for Hindsight memory; standalone Rust crate at `hindsight/program/`.
+- `hindsight/` - Process tool and turn hook plugin for Hindsight memory, not listed until a stable RMA has turn hooks; standalone Rust crate at `hindsight/program/`.
 - `worktrunk/` — Process tool & view plugin; standalone Rust crate at `worktrunk/program/` plus UI pages in `worktrunk/ui/`.
 
 ## Verification
@@ -27,7 +27,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 Run before committing any change:
 
 ```sh
-node --test scripts/check-catalog.test.mjs scripts/build.test.mjs
+node --test scripts/*.test.mjs
 node scripts/check-catalog.mjs   # compares with origin/master, or CATALOG_BASE
 
 # Rust crates (each is its own workspace)

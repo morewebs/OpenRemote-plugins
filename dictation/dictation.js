@@ -22,6 +22,7 @@ const SHORTEST_MS = 700
 // service's upload limit, and transcribes as well as anything larger.
 const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
 const BITS_PER_SECOND = 32_000
+const OPENAI = /^https:\/\/api\.openai\.com(\/|$)/i
 
 // The recording under way, or null; whether one is starting (the system
 // may be asking about the microphone); and whether one is being written
@@ -85,6 +86,13 @@ async function start(composer) {
   }
   if (!String(settings.values.base_url ?? '').trim()) {
     openremote.ui.toast('Dictation needs a transcription service first: set its address in Settings.')
+    openremote.ui.openSettings().catch(() => {})
+    return
+  }
+  // OpenAI's own service always wants a key: say so now, not after the
+  // person has spoken and the words would be lost.
+  if (OPENAI.test(String(settings.values.base_url).trim()) && settings.secrets.api_key !== 'set') {
+    openremote.ui.toast('Add your OpenAI API key in Settings first, then click the microphone again.')
     openremote.ui.openSettings().catch(() => {})
     return
   }

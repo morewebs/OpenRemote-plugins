@@ -729,7 +729,7 @@ impl Plugin {
             .map(String::from)
             .or_else(|| self.setting("chat_harness"))
             .or_else(|| chat.get("harness").and_then(Value::as_str).map(String::from))
-            .ok_or("Name the harness for the new chat (for example claude or codex), or set one under Settings > Plugins > Worktrunk.")?;
+            .ok_or("Name the App for the new chat (for example claude or codex), or set one under Settings > Plugins > Worktrunk.")?;
         let model = model.map(String::from).or_else(|| {
             if chat.get("harness").and_then(Value::as_str) == Some(harness.as_str()) {
                 chat.get("model").and_then(Value::as_str).map(String::from)

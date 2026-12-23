@@ -66,7 +66,7 @@ impl Rpc {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         let reply = rx
             .recv_timeout(wait)
-            .unwrap_or_else(|_| Err(format!("OpenRemote did not answer {method} in time")));
+            .unwrap_or_else(|_| Err(format!("RMA did not answer {method} in time")));
         self.pending
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -94,7 +94,7 @@ impl Rpc {
             (_, Some(error)) => Err(error
                 .get("message")
                 .and_then(Value::as_str)
-                .unwrap_or("OpenRemote refused the call")
+                .unwrap_or("RMA refused the call")
                 .to_string()),
             (Some(result), None) => Ok(result.clone()),
             (None, None) => Ok(Value::Null),

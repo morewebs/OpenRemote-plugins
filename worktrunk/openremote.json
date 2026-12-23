@@ -106,7 +106,7 @@
       },
       {
         "name": "start_chat",
-        "description": "Start a new chat in a worktree: creates the branch and its worktree (or uses the existing one with create: false), then starts a chat there with the prompt. The new chat uses this chat's harness and model unless told otherwise. Use it to hand a piece of work to a parallel agent.",
+        "description": "Start a new chat in a worktree: creates the branch and its worktree (or uses the existing one with create: false), then starts a chat there with the prompt. The new chat uses this chat's App and model unless told otherwise. Use it to hand a piece of work to a parallel agent.",
         "input_schema": {
           "type": "object",
           "properties": {
@@ -114,8 +114,8 @@
             "prompt": { "type": "string", "description": "The new chat's first message." },
             "create": { "type": "boolean", "description": "Create the branch (default true)." },
             "base": { "type": "string", "description": "The branch to start from." },
-            "harness": { "type": "string", "description": "The harness for the new chat (claude, codex, ...). Default: this chat's." },
-            "model": { "type": "string", "description": "The model for the new chat. Default: this chat's, on the same harness." },
+            "harness": { "type": "string", "description": "The App for the new chat (claude, codex, ...). Default: this chat's." },
+            "model": { "type": "string", "description": "The model for the new chat. Default: this chat's, on the same App." },
             "repo": { "type": "string", "description": "Full path of the repository. Default: this chat's folder." }
           },
           "required": ["branch"]
@@ -188,8 +188,8 @@
       {
         "key": "chat_harness",
         "type": "string",
-        "label": "Harness for new chats",
-        "help": "The harness a chat started in a worktree uses, for example claude or codex. Empty: an agent's new chat uses the asking chat's; the view's uses claude."
+        "label": "App for new chats",
+        "help": "The App a chat started in a worktree uses, for example claude or codex. Empty: an agent's new chat uses the asking chat's; the view's uses claude."
       },
       {
         "key": "check_updates",

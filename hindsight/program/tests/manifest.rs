@@ -49,20 +49,17 @@ fn it_declares_its_hooks_tools_and_powers() {
 }
 
 #[test]
-fn the_catalog_agrees_and_windows_has_its_build() {
+fn it_is_not_listed_yet_and_windows_has_its_build() {
     let m = read("openremote.json");
+    // Unlisted until a stable RMA has turn hooks: older ones cannot install it.
     let catalog = read("../.claude-plugin/marketplace.json");
-    let entry = catalog["plugins"]
+    let listed = catalog["plugins"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["name"] == "hindsight")
-        .expect("in the catalog");
-    assert_eq!(entry["source"], "./hindsight");
-    assert_eq!(entry["version"], m["version"]);
+        .any(|e| e["name"] == "hindsight");
+    assert!(!listed, "list it with the release that has turn hooks");
     assert_eq!(read(".claude-plugin/plugin.json")["version"], m["version"]);
-    assert_eq!(entry["metadata"]["openremote"]["powers"], m["powers"]);
-    assert_eq!(entry["metadata"]["openremote"]["requires"], m["requires"]);
     let exe = m["entry"]["windows"]["command"].as_str().unwrap();
     assert!(
         folder().join(exe).is_file(),

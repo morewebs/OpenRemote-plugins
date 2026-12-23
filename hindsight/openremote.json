@@ -59,7 +59,7 @@
         "key": "server_url",
         "type": "string",
         "label": "Hindsight server",
-        "help": "The address of a Hindsight server you already run, or of Hindsight Cloud (https://api.hindsight.ai). Use https for a server on another computer. This plugin does not install or start one.",
+        "help": "Memory works only once this points at a Hindsight server you already run, or at Hindsight Cloud (https://api.hindsight.ai, with its API key). Use https for a server on another computer. This plugin does not install or start one.",
         "default": "http://localhost:8888"
       },
       {

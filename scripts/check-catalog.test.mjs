@@ -219,6 +219,16 @@ test("catalog requires must match the manifest and be known", () => {
   passes(r.check(r.base));
 });
 
+test("a folder left out of the catalog is still checked", () => {
+  const r = good();
+  r.write("spare/openremote.json", { ...manifest(), name: "spare", requires: ["teleport"] });
+  r.write("spare/.claude-plugin/plugin.json", { name: "spare", version: "0.9.0" });
+  const result = r.check(r.base);
+  failsWith(result, /spare\/openremote\.json: unknown requires word "teleport"/);
+  assert.match(result.out, /spare\/\.claude-plugin\/plugin\.json: version "0\.9\.0"/);
+  assert.match(result.out, /spare: windows program "bin\/windows-x64\/demo\.exe" is not in the repository/);
+});
+
 test("a named platform program must be in the repository", () => {
   const r = good();
   r.git("rm", "-q", "--cached", "demo/bin/linux-x64/demo");

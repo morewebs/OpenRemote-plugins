@@ -5,7 +5,9 @@ Agents remember what was said in earlier chats, through
 already run, or with Hindsight Cloud. The plugin does not install or start a
 server, and does not change any App's own settings.
 
-It needs an RMA with plugin turn hooks. An older RMA refuses it at review.
+It needs an RMA with plugin turn hooks. An older RMA refuses it at review, so
+it is not in the catalog yet: it is listed once a stable RMA with hooks ships.
+Until then, install it from this folder.
 
 ## What it does
 

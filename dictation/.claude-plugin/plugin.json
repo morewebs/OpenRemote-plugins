@@ -1,6 +1,6 @@
 {
   "name": "dictation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Speak into RMA's composer: a microphone button that writes what you say at the cursor, through any OpenAI-compatible transcription service.",
   "author": {
     "name": "moreweb",

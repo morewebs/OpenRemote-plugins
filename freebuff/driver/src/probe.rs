@@ -268,20 +268,9 @@ fn clip(text: &str, max: usize) -> String {
     out
 }
 
-/// Where the driver looked for the executable, for the sentence it prints when
-/// the search found nothing.
-fn expected_path() -> String {
-    manicode_dir()
-        .map(|dir| {
-            dir.join(if cfg!(windows) {
-                "freebuff.exe"
-            } else {
-                "freebuff"
-            })
-        })
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "~/.config/manicode/freebuff".to_string())
-}
+/// Said when the search found nothing: what to do, not where the driver looked.
+const NOT_INSTALLED: &str = "Freebuff is not installed on this computer. Install it with \
+`npm install -g freebuff`, then run `freebuff login` once in a terminal";
 
 /// What a mode needs before it types anything: the executable it will start,
 /// and the version it read from it.
@@ -298,7 +287,7 @@ pub struct Preflight {
 pub fn preflight() -> Result<Preflight, String> {
     let exe = match freebuff_path() {
         Some(exe) => exe,
-        None => return Err(format!("Freebuff CLI not found at {}", expected_path())),
+        None => return Err(NOT_INSTALLED.to_string()),
     };
 
     let version = read_version(&exe)?;
@@ -338,12 +327,7 @@ fn version_refusal(version: &str) -> Option<String> {
 pub fn run() -> ProbeReport {
     let exe = match freebuff_path() {
         Some(exe) => exe,
-        None => {
-            return ProbeReport::unavailable(format!(
-                "Freebuff CLI not found at {}",
-                expected_path()
-            ));
-        }
+        None => return ProbeReport::unavailable(NOT_INSTALLED),
     };
 
     let version = match read_version(&exe) {
@@ -402,6 +386,13 @@ mod tests {
             value["reason"],
             serde_json::json!("Freebuff CLI not found at x")
         );
+    }
+
+    #[test]
+    fn a_missing_cli_says_how_to_get_it_and_names_no_path() {
+        assert!(NOT_INSTALLED.contains("npm install -g freebuff"));
+        assert!(NOT_INSTALLED.contains("freebuff login"));
+        assert!(!NOT_INSTALLED.contains(".config"));
     }
 
     #[test]

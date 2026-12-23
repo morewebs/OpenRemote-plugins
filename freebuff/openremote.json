@@ -2,7 +2,7 @@
   "api": 1,
   "name": "freebuff",
   "version": "0.3.0",
-  "description": "Freebuff CLI as an RMA harness",
+  "description": "The Freebuff coding agent. Windows only; sign in once with freebuff login in a terminal.",
   "runtime": "process",
   "powers": ["run_programs", "network"],
   "harness": {

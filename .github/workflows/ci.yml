@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --test scripts/check-catalog.test.mjs scripts/build.test.mjs
+      - run: node --test scripts/*.test.mjs
       # After a force push the earlier commit is on no branch.
       - run: git fetch --no-tags origin "$CATALOG_BASE" || true
         env:

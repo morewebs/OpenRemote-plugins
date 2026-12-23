@@ -75,7 +75,7 @@ pub enum Method {
 impl Method {
     pub fn name(self) -> &'static str {
         match self {
-            Method::Plugin => "OpenRemote (this plugin's own copy)",
+            Method::Plugin => "RMA (this plugin's own copy)",
             Method::Winget => "winget",
             Method::Homebrew => "Homebrew",
             Method::Cargo => "cargo install",

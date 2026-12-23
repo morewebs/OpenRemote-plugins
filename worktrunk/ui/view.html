@@ -64,8 +64,8 @@
     <div id="chat-fields">
       <label style="margin-top:6px">First message<textarea id="new-prompt" placeholder="What the new chat should do"></textarea></label>
       <div class="row" style="margin-top:6px">
-        <label>Harness<input id="new-harness" class="mono" placeholder="claude"></label>
-        <label>Model<input id="new-model" class="mono" placeholder="the harness's default"></label>
+        <label>App<input id="new-harness" class="mono" placeholder="claude"></label>
+        <label>Model<input id="new-model" class="mono" placeholder="the App's default"></label>
       </div>
     </div>
     <div class="row" style="margin-top:8px"><button id="create" class="primary">Create</button></div>
@@ -130,7 +130,7 @@ function showWorktrunk(v) {
   if (!v) return
   if (!v.installed) {
     box.append(
-      el('div', {}, el('strong', {}, 'Worktrunk is not installed'), ' — or OpenRemote can’t find it.'),
+      el('div', {}, el('strong', {}, 'Worktrunk is not installed'), ', or RMA cannot find it.'),
       el('div', { class: 'muted' }, v.error || ''),
     )
     const row = el('div', { class: 'row', style: 'margin-top:8px' })

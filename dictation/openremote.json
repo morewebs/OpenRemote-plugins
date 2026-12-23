@@ -2,7 +2,7 @@
   "api": 1,
   "name": "dictation",
   "displayName": "Dictation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Speak into the composer: a microphone button that writes what you say at the cursor, through any OpenAI-compatible transcription service.",
   "runtime": "js",
   "entry": "dictation.js",
@@ -22,7 +22,7 @@
         "key": "api_key",
         "type": "secret",
         "label": "API key",
-        "help": "Sent only to the service address above. Leave it unset for a server that needs none.",
+        "help": "OpenAI needs one. It is sent only to the service address above; leave it empty for a server that needs none.",
         "send_to": "base_url"
       },
       {

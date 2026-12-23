@@ -9,7 +9,7 @@
  * origin/master). `--root <dir>` checks another repository (the tests).
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkReleases } from "./release-checks.mjs";
@@ -182,6 +182,25 @@ if (catalog) {
       }
     }
   }
+}
+
+// A folder with a manifest that the catalog leaves out (not offered yet) still
+// ships from git, so it is held to the same release checks.
+const listed = new Set(plugins.map((plugin) => plugin.folder));
+for (const dir of readdirSync(ROOT, { withFileTypes: true })) {
+  if (!dir.isDirectory() || listed.has(dir.name)) continue;
+  if (!existsSync(join(ROOT, dir.name, "openremote.json"))) continue;
+  const manifest = readJson(join(ROOT, dir.name, "openremote.json"), `${dir.name}/openremote.json`);
+  if (!manifest) continue;
+  const claudePath = join(ROOT, dir.name, ".claude-plugin", "plugin.json");
+  if (existsSync(claudePath)) {
+    const version = readJson(claudePath, `${dir.name}/.claude-plugin/plugin.json`)?.version;
+    if (version !== manifest.version) {
+      fail(`${dir.name}/.claude-plugin/plugin.json: version "${version}" !== openremote.json version "${manifest.version}"`);
+    }
+  }
+  const entry = { name: manifest.name, metadata: { openremote: { requires: manifest.requires } } };
+  plugins.push({ entry, manifest, folder: dir.name });
 }
 
 checkReleases(ROOT, plugins, process.env.CATALOG_BASE, fail, (msg) => console.log(msg));
