@@ -150,8 +150,8 @@ pub fn run(
 pub fn last_words(log: &Path) -> String {
     let text = std::fs::read(log).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
-    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-    let line = lines.last().unwrap_or("it did not say why");
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let line = lines.next_back().unwrap_or("it did not say why");
     line.chars().take(200).collect()
 }
 
