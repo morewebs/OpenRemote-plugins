@@ -9,6 +9,10 @@ use std::str::Chars;
 const READERS: [&str; 5] = ["cat", "head", "tail", "sed", "tee"];
 /// These run their arguments as commands.
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "eval"];
+/// Words a command may follow.
+const BEFORE: [&str; 9] = [
+    "{", "!", "if", "elif", "while", "until", "then", "else", "do",
+];
 /// Commands inside commands beyond this many are read as if beside them.
 const DEEPEST: usize = 50;
 
@@ -63,12 +67,19 @@ impl Command {
     }
 }
 
+struct Heredoc {
+    /// Its last line, and whether that was quoted.
+    end: String,
+    quoted: bool,
+    /// Whether a shell reads it.
+    runs: bool,
+}
+
 struct Shell<'a> {
     text: Peekable<Chars<'a>>,
     depth: usize,
-    /// The last lines of the heredocs that begin after this line, and whether
-    /// each was quoted.
-    heredocs: Vec<(String, bool)>,
+    /// The heredocs that begin after this line.
+    heredocs: Vec<Heredoc>,
     found: &'a mut Files,
 }
 
@@ -196,17 +207,19 @@ impl Shell<'_> {
         };
     }
 
-    /// A heredoc's text is no command. The shell still runs those inside it,
-    /// unless its end was quoted.
+    /// A heredoc's text is no command, unless a shell reads it. Commands inside
+    /// it still run, if its end was not quoted.
     fn skip_heredocs(&mut self, folder: &Path) {
-        for (end, quoted) in std::mem::take(&mut self.heredocs) {
+        for Heredoc { end, quoted, runs } in std::mem::take(&mut self.heredocs) {
             let mut rest = self.text.clone();
             let mut body = String::new();
             while rest.peek().is_some() {
                 let line: String = rest.by_ref().take_while(|c| *c != '\n').collect();
                 if line.trim_start_matches('\t') == end {
                     self.text = rest;
-                    if !quoted {
+                    if runs {
+                        read(&body, folder, self.depth, self.found);
+                    } else if !quoted {
                         let mut inside = Shell {
                             text: body.chars().peekable(),
                             depth: self.depth,
@@ -235,7 +248,11 @@ impl Shell<'_> {
             Use::Input => add(&mut self.found.read, &word, &now.folder),
             Use::Output => add(&mut self.found.written, &word, &now.folder),
             Use::Other => {}
-            Use::HeredocEnd => self.heredocs.push((word, quoted)),
+            Use::HeredocEnd => self.heredocs.push(Heredoc {
+                end: word,
+                quoted,
+                runs: now.words.iter().any(|w| SHELLS.contains(&&*program(w))),
+            }),
         }
     }
 
@@ -243,8 +260,9 @@ impl Shell<'_> {
         self.end_word(now);
         now.next = Use::Argument;
         let words = std::mem::take(&mut now.words);
-        if words.first().is_some_and(|w| w == "cd") {
-            let to = words[1..].iter().find(|w| !w.starts_with('-'));
+        let mut rest = words.iter().skip_while(|w| BEFORE.contains(&&***w));
+        if rest.next().is_some_and(|w| w == "cd" || w == "pushd") {
+            let to = rest.find(|w| !w.starts_with('-'));
             now.folder = now.folder.join(path(to.map_or("~", |w| w)));
         }
         // Anywhere in the command, as in `sudo cat` and `xargs cat`.
@@ -391,6 +409,12 @@ mod tests {
             "diff <(cat .env) /dev/null",
             "(cd sub; ls); cat .env",
             "cd sub && cat ../w/.env ../.env",
+            "{ cd sub; cat ../.env; }",
+            "if ! cd sub; then :; else cat ../.env; fi",
+            "for i in 1; do cd sub; cat ../.env; done",
+            "pushd sub; cat ../.env",
+            "bash <<'EOF'\ncat .env\nEOF",
+            "cd sub; sudo sh -s <<EOF\ncat ../.env\nEOF",
             "sudo timeout 5 cat .env",
             "bash -c 'cat .env'",
             "if true; then\n  cat .env\nfi",
@@ -460,6 +484,7 @@ mod tests {
             "bash -c 'echo x > a'",
             "echo $(echo x > a)",
             "cat <<EOF > a\ntext\nEOF",
+            "sh <<EOF\necho x > a\nEOF",
         ] {
             assert_eq!(all(code).written, ["/w/a"], "{code}");
         }

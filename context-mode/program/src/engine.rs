@@ -204,8 +204,9 @@ impl Engine {
         node.is_some_and(|node| self.check(&node, params, until).is_ok())
     }
 
-    pub fn is_ready(&self) -> bool {
-        self.node.ready().is_some()
+    /// Whether there is a Node, or will be within `limit`.
+    pub fn is_ready(&self, limit: Duration) -> bool {
+        self.node.wait(limit).is_ok()
     }
 
     /// Run one of the agent's tools.

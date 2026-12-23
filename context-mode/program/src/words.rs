@@ -14,9 +14,13 @@ const ITS_PREFIX: &str = "mcp__plugin_context-mode_context-mode__";
 const LEFT_ALONE: usize = 4096;
 /// A file up to this size is read whole. Cut, the agent would ask for the rest.
 const WHOLE_FILE: usize = 16384;
+/// The same for the output of a read whose file is not found, as Apps may put a
+/// number before each line.
+const WHOLE_READ: usize = 32768;
 
 /// How Context Mode's refusals begin when a rule in Claude Code's settings is
-/// behind them. Its others are advice on keeping large output out.
+/// behind them. Its others are advice on keeping large output out. Claude Code
+/// applies those rules to its own tools itself, and other Apps have their own.
 const RULE_REFUSALS: [&str; 3] = [
     "Blocked by security policy: matches deny pattern",
     "context-mode: your deny rules could not be read",
@@ -132,14 +136,24 @@ pub fn may_change(params: &Value) -> bool {
     let data = ["shell", "read", "search", "fetch", "mcp"];
     let input = &params["tool"]["input"];
     let read = params["tool"]["kind"] == "read";
-    let part = read && !(input["offset"].is_null() && input["limit"].is_null());
-    let left_alone = if read { WHOLE_FILE } else { LEFT_ALONE };
+    let part = !(input["offset"].is_null() && input["limit"].is_null());
+    let output = params["output"].as_str().map_or(0, str::len);
     data.contains(&params["tool"]["kind"].as_str().unwrap_or_default())
         && params["can_replace"] == json!(true)
         && params["is_error"] != json!(true)
-        && params["output"].as_str().map_or(0, str::len) > left_alone
-        && !part
+        && output > LEFT_ALONE
+        && !(read && (part || normal_file(params, output)))
         && !instructions(params)
+}
+
+/// Whether the file a call reads is small enough to be read whole.
+fn normal_file(params: &Value, output: usize) -> bool {
+    let path = params["tool"]["input"]["path"].as_str();
+    let file = path.and_then(|p| std::fs::metadata(project(params).join(p)).ok());
+    match file.filter(|f| f.is_file()) {
+        Some(file) => file.len() <= WHOLE_FILE as u64,
+        None => output <= WHOLE_READ,
+    }
 }
 
 /// The event as Context Mode's hook reads it, or None when it is not for it.
@@ -261,14 +275,10 @@ pub fn refusal(params: &Value, said: &Value) -> Option<String> {
     }
 }
 
-fn rule_refusal(why: &str) -> bool {
-    RULE_REFUSALS.iter().any(|r| why.starts_with(r))
-}
-
-/// The call of `ctx_execute` that a refusal sends the agent to, where a rule of
+/// The call of `ctx_execute` that a refused call is sent to, where a rule of
 /// the user's may cover it.
 pub fn advised(params: &Value, answer: &Value) -> Option<Value> {
-    if app(params) != "claude" || answer["deny"].as_str().is_none_or(rule_refusal) {
+    if app(params) != "claude" || answer["deny"].is_null() {
         return None;
     }
     let input = &params["tool"]["input"];
@@ -280,14 +290,10 @@ pub fn advised(params: &Value, answer: &Value) -> Option<Value> {
     Some(json!({"name": "ctx_execute", "arguments": arguments, "chat": params["chat"]}))
 }
 
-/// Whether a refusal holds: a Claude Code rule for Claude Code's chats alone,
-/// and advice on size for all but an agent's instructions.
+/// Whether a refusal of one of the App's own tools holds: only advice on size
+/// does, and not for an agent's instructions.
 fn holds(why: &str, params: &Value) -> bool {
-    if rule_refusal(why) {
-        app(params) == "claude"
-    } else {
-        !instructions(params)
-    }
+    !RULE_REFUSALS.iter().any(|r| why.starts_with(r)) && !instructions(params)
 }
 
 /// The hook's answer as RMA reads one.
@@ -457,14 +463,27 @@ mod tests {
     #[test]
     fn a_read_of_a_part_or_a_normal_file_stays_whole() {
         let text = |bytes: usize| "a line\n".repeat(bytes / 7);
-        assert!(!may_change(&end("read", "Read", &text(16_384))));
+        assert!(!may_change(&end("read", "Read", &text(32_768))));
         assert!(may_change(&end("shell", "Bash", &text(16_384))));
-        let mut read = end("read", "Read", &text(20_000));
+        let mut read = end("read", "Read", &text(33_000));
         assert!(may_change(&read));
         read["tool"]["input"]["offset"] = Value::Null;
         assert!(may_change(&read));
         read["tool"]["input"]["limit"] = json!(900);
         assert!(!may_change(&read));
+    }
+
+    #[test]
+    fn a_file_is_normal_by_its_own_size() {
+        let folder = std::env::temp_dir().join(format!("ctx-size-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut read = end("read", "read", &"1: a line\n".repeat(4_000));
+        read["chat"]["workspace"] = json!(folder);
+        for (bytes, cut) in [(16_384, false), (16_385, true)] {
+            std::fs::write(folder.join("a.txt"), "x".repeat(bytes)).unwrap();
+            assert_eq!(may_change(&read), cut, "{bytes}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -490,7 +509,7 @@ mod tests {
 
     #[test]
     fn skills_and_instruction_files_stay_whole() {
-        let long = "a line\n".repeat(3_000);
+        let long = "a line\n".repeat(5_000);
         let call = |kind: &str, field: &str, value: &str| {
             let mut call = end(kind, "some_tool", &long);
             call["tool"]["input"] = json!({field: value});
@@ -517,11 +536,6 @@ mod tests {
                 assert!(!may_change(&call), "{path}");
                 let large = reply("chat/tool_start", &call, Some(&refused("Read it in parts")));
                 assert_eq!(large, json!({}), "{path}");
-                let mut claude = call;
-                claude["chat"]["harness"] = json!("claude");
-                let rule = refused("Blocked by security policy: matches deny pattern Read(x)");
-                let ruled = reply("chat/tool_start", &claude, Some(&rule));
-                assert!(ruled["deny"].is_string(), "{path}");
             }
         }
         assert!(may_change(&call("read", "path", "src/skills.log")));
@@ -531,17 +545,15 @@ mod tests {
     }
 
     #[test]
-    fn claude_codes_rules_are_for_its_own_chats() {
+    fn claude_codes_rules_do_not_stop_an_apps_own_tools() {
         let mut call = end("shell", "Bash", "");
         for reason in RULE_REFUSALS {
             let said = json!({"hookSpecificOutput": {"permissionDecision": "deny",
                 "permissionDecisionReason": format!("{reason} Bash(npm *)")}});
-            for app in ["codex", "grok", "opencode", "pi"] {
+            for app in ["claude", "codex", "grok", "opencode", "pi"] {
                 call["chat"]["harness"] = json!(app);
                 assert_eq!(reply("chat/tool_start", &call, Some(&said)), json!({}));
             }
-            call["chat"]["harness"] = json!("claude");
-            assert!(reply("chat/tool_start", &call, Some(&said))["deny"].is_string());
         }
     }
 

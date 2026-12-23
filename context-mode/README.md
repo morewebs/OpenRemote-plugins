@@ -59,6 +59,7 @@ If anything goes wrong with it, the chat goes on as if the plugin were off.
 
 ## Your Claude Code rules
 
+Claude Code applies your rules to its own tools, with or without this plugin.
 In a Claude Code chat, a call of `ctx_execute`, `ctx_batch` or `ctx_index` does
 not run when one of your `deny` or `ask` rules covers it. For an `ask` rule, the agent is told to use
 Claude Code's own tool, which can ask you.
@@ -68,12 +69,14 @@ Claude Code's own tool, which can ask you.
 - `Read` rules hold for the file or folder given to `ctx_execute` or
   `ctx_index`, and for files that a shell command names to `cat`, `head`,
   `tail`, `sed`, `tee` or `<`. Files they cover are left out when `ctx_index`
-  is given the folder around them.
+  is given the folder around them, if the rule has the same upper and lower case
+  letters as the file's path.
 - `Edit` and `Write` rules hold for files that a shell command names to `>`,
   `>>`, `tee` or `sed -i`.
 - `Read`, `Edit` and `Write` rules do not hold for files that a command reaches
-  through a variable, a wildcard, a link, a script or another program such as
-  `cp` or `rm`, or that code in another language opens.
+  through a variable, a wildcard, braces as in `{a,b}`, a link, a script, text
+  piped to a shell, `cd -`, `popd` or another program such as `cp` or `rm`, or
+  that code in another language opens.
 - `WebFetch` rules hold for the address given to `ctx_index`, not for pages it
   redirects to or that a command or code fetches.
 

@@ -23,6 +23,8 @@ use node::Node;
 
 /// Within the time RMA gives all plugins over one call.
 const HOOK_TIME: Duration = Duration::from_secs(5);
+/// How much of it the opening words may wait for Node.
+const START_WAIT: Duration = Duration::from_secs(3);
 /// Nobody waits for a call that is only written down.
 const NOTE_TIME: Duration = Duration::from_secs(30);
 /// Calls waiting to be written down; more are dropped.
@@ -49,8 +51,9 @@ fn hook(
     notes: &SyncSender<Value>,
 ) -> Result<Value, &'static str> {
     let until = Instant::now() + HOOK_TIME;
-    // After an error RMA asks again with the chat's next message.
-    if method == "chat/session_start" && !engine.is_ready() {
+    // RMA may ask while Node is still being found. After an error it asks again
+    // with the chat's next message.
+    if method == "chat/session_start" && !engine.is_ready(START_WAIT) {
         return Err("Context Mode has no Node to run on yet");
     }
     let Some(payload) = words::payload(method, params) else {
@@ -67,7 +70,8 @@ fn hook(
     if method == "chat/tool_start" && params["tool"]["kind"] == "fetch" {
         return Ok(json!({}));
     }
-    let reply = engine.hook(&payload, HOOK_TIME);
+    let left = until.saturating_duration_since(Instant::now());
+    let reply = engine.hook(&payload, left);
     let answer = words::reply(method, params, reply.as_ref());
     // An agent is not sent to a tool that would refuse the call as well.
     if words::advised(params, &answer).is_some_and(|call| !engine.allows(&call, until)) {
@@ -169,5 +173,15 @@ mod tests {
         let params = json!({"chat": {"id": "c", "harness": "codex"}, "text": "hi"});
         let said = hook("chat/turn_start", &params, &engine, &notes);
         assert_eq!(said, Ok(json!({})));
+    }
+
+    #[test]
+    fn a_new_chat_does_not_wait_long_for_node() {
+        let engine = Engine::new("".into(), "".into(), Arc::new(Node::looking()));
+        let (notes, _writing) = sync_channel(1);
+        let params = json!({"chat": {"id": "c", "harness": "codex"}, "source": "startup"});
+        let asked = Instant::now();
+        assert!(hook("chat/session_start", &params, &engine, &notes).is_err());
+        assert!(asked.elapsed() >= START_WAIT && asked.elapsed() < HOOK_TIME);
     }
 }

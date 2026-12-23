@@ -172,10 +172,15 @@ fn a_big_file_is_not_read_whole_and_a_compacted_chat_is_reminded() {
                "tool": {"name": "read_file", "kind": "read", "input": input}})
     };
     // A normal source file, and a part of any file, stay as they are.
-    let source = "    let next = line.trim(); // a step\n".repeat(280);
-    assert!(source.len() > 10_000);
+    let source = "    let next = 1;\n".repeat(900);
+    assert!(source.len() < 16_384);
+    std::fs::write(plugin.folder.join("project/a.rs"), &source).unwrap();
+    let lines = source.lines().enumerate();
+    let numbered: String = lines.map(|(i, l)| format!("{}: {l}\n", i + 1)).collect();
+    assert!(numbered.len() > 16_384);
     let normal = json!({"path": "a.rs"});
-    assert_eq!(plugin.after("read", normal, &source), json!({}));
+    assert_eq!(plugin.before("read", normal.clone()), json!({}));
+    assert_eq!(plugin.after("read", normal, &numbered), json!({}));
     let part = json!({"path": file, "offset": 1, "limit": 900});
     assert_eq!(plugin.after("read", part, &long_log().repeat(2)), json!({}));
 
@@ -213,8 +218,7 @@ fn a_big_file_is_not_read_whole_and_a_compacted_chat_is_reminded() {
 #[test]
 fn a_new_chat_is_told_about_the_tools() {
     let mut plugin = Plugin::start("new");
-    // Until Node is found, RMA is to ask again.
-    plugin.tool("ctx_stats", json!({}));
+    // RMA asks this first, while the plugin still looks for Node.
     let chat = plugin.chat();
     let said = plugin.ask(
         "chat/session_start",
@@ -352,14 +356,18 @@ fn nothing_runs_when_a_settings_file_cannot_be_read() {
 }
 
 #[test]
-fn a_projects_claude_code_rules_do_not_hold_in_other_apps() {
+fn claude_code_rules_do_not_stop_an_apps_own_tools() {
     let mut plugin = Plugin::start("others");
     plugin.tool("ctx_stats", json!({}));
     plugin.rules("project/.claude", json!({"deny": ["Bash(npm *)"]}));
     let test = json!({"command": "npm test"});
     assert_eq!(plugin.before("shell", test.clone()), json!({}));
+    // Claude Code applies its rules itself.
     plugin.app = "claude";
-    assert!(plugin.before("shell", test)["deny"].is_string());
+    assert_eq!(plugin.before("shell", test), json!({}));
+    let run = json!({"language": "shell", "code": "npm test"});
+    let why = plugin.refused("ctx_execute", run);
+    assert!(why.contains("matches deny pattern"), "{why}");
 }
 
 #[test]

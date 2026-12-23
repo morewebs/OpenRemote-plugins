@@ -68,6 +68,15 @@ pub struct Node {
 }
 
 impl Node {
+    /// One whose search does not end.
+    #[cfg(test)]
+    pub fn looking() -> Self {
+        Self {
+            state: Mutex::new(State::Looking),
+            ..Self::default()
+        }
+    }
+
     /// Find or fetch Node on a thread of its own.
     pub fn look(self: Arc<Self>, data: PathBuf) {
         *self.data.lock().unwrap() = data.clone();
