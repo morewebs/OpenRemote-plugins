@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "freebuff",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Freebuff CLI as an RMA harness",
   "runtime": "process",
   "powers": ["run_programs", "network"],
@@ -9,6 +9,7 @@
     "api": 1,
     "id": "freebuff",
     "name": "Freebuff",
+    "icon": "icon.svg",
     "driver": {
       "windows": "bin/windows-x64/freebuff-driver.exe",
       "default": "bin/freebuff-driver"

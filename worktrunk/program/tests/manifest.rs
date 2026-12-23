@@ -36,6 +36,11 @@ fn its_program_is_its_own_file_never_one_from_path() {
         m["entry"]["windows"]["command"],
         "bin/windows-x64/worktrunk-plugin.exe"
     );
+    assert_eq!(
+        m["entry"]["linux"]["command"],
+        "bin/linux-x64/worktrunk-plugin"
+    );
+    assert_eq!(m["entry"]["macos"]["command"], "bin/macos/worktrunk-plugin");
     assert!(
         env!("CARGO_BIN_EXE_worktrunk-plugin").ends_with(if cfg!(windows) {
             "worktrunk-plugin.exe"
@@ -150,6 +155,6 @@ fn windows_runs_the_committed_build() {
     let exe = m["entry"]["windows"]["command"].as_str().unwrap();
     assert!(
         folder().join(exe).is_file(),
-        "{exe} is committed (run build.sh on Windows)"
+        "{exe} is committed (built by the Binaries workflow)"
     );
 }

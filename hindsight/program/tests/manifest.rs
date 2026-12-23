@@ -21,6 +21,13 @@ fn it_declares_its_hooks_tools_and_powers() {
         json!(["run_programs", "read_chats", "agent_tools", "network"])
     );
     assert_eq!(m["runtime"], "process");
+    assert_eq!(m["requires"], json!(["turn_hooks"]));
+    assert_eq!(m["entry"]["command"], "bin/hindsight-plugin");
+    assert_eq!(
+        m["entry"]["linux"]["command"],
+        "bin/linux-x64/hindsight-plugin"
+    );
+    assert_eq!(m["entry"]["macos"]["command"], "bin/macos/hindsight-plugin");
     assert_eq!(m["contributes"]["hooks"], json!(["turn_start", "turn_end"]));
     let tools = m["contributes"]["tools"].as_array().unwrap();
     let named: Vec<(&str, bool)> = tools
@@ -55,9 +62,10 @@ fn the_catalog_agrees_and_windows_has_its_build() {
     assert_eq!(entry["version"], m["version"]);
     assert_eq!(read(".claude-plugin/plugin.json")["version"], m["version"]);
     assert_eq!(entry["metadata"]["openremote"]["powers"], m["powers"]);
+    assert_eq!(entry["metadata"]["openremote"]["requires"], m["requires"]);
     let exe = m["entry"]["windows"]["command"].as_str().unwrap();
     assert!(
         folder().join(exe).is_file(),
-        "{exe} is committed (run build.sh on Windows)"
+        "{exe} is committed (built by the Binaries workflow)"
     );
 }

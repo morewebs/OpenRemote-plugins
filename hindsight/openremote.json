@@ -6,9 +6,12 @@
   "runtime": "process",
   "entry": {
     "command": "bin/hindsight-plugin",
-    "windows": { "command": "bin/windows-x64/hindsight-plugin.exe" }
+    "windows": { "command": "bin/windows-x64/hindsight-plugin.exe" },
+    "macos": { "command": "bin/macos/hindsight-plugin" },
+    "linux": { "command": "bin/linux-x64/hindsight-plugin" }
   },
   "powers": ["run_programs", "read_chats", "agent_tools", "network"],
+  "requires": ["turn_hooks"],
   "contributes": {
     "hooks": ["turn_start", "turn_end"],
     "tools": [
