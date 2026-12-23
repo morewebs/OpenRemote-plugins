@@ -36,14 +36,38 @@ If anything goes wrong with it, the chat goes on as if the plugin were off.
   for one.
 - `ctx_execute` and `ctx_batch` run the agent's code on your computer as you,
   like the agent's own shell. Your App asks before using them as it does for
-  any plugin tool. In Claude Code, what your `deny` and `ask` rules cover does
-  not run through these tools, and nothing does when the rules cannot be
-  checked. In other Apps those rules do not apply, except that `ctx_index` does
-  not store files that the project's own Claude Code settings deny reading.
+  any plugin tool. Your Claude Code rules hold for them as the next section
+  says.
 - Context Mode runs on Node 24.15 or later. If you do not have it, the plugin
   downloads Node 24.22.1 from nodejs.org once (30 to 95 MB),
   checks it against the hash in its source, and keeps it in its data folder.
   Nothing is installed on your computer.
+
+## Your Claude Code rules
+
+In a Claude Code chat, a call of `ctx_execute`, `ctx_batch` or `ctx_index` does
+not run when one of your `deny` or `ask` rules covers it. For an `ask` rule, the agent is told to use
+Claude Code's own tool, which can ask you.
+
+- `Bash(...)` rules hold for the commands of `ctx_execute` and `ctx_batch`, and
+  for commands written out in code in another language.
+- `Read` rules hold for the file or folder given to `ctx_execute` or
+  `ctx_index`, and for files that a shell command names to `cat`, `head`,
+  `tail`, `sed`, `tee` or `<`. Files they cover are left out when `ctx_index`
+  is given the folder around them. They do not hold for files that a command
+  reaches through a variable, a wildcard, a link, a script or another program,
+  or that code in another language opens.
+- `WebFetch` rules hold for the address given to `ctx_index`, not for pages it
+  redirects to or that a command or code fetches.
+
+The rules are those in `.claude/settings.json` and
+`.claude/settings.local.json` at the root of the project's repository, and in
+your own `settings.json`. If one of these files is there but cannot be read,
+none of these three tools runs. Managed settings are not read, and a `Bash`
+rule without parentheses is not applied: write `Bash(*)`.
+
+In other Apps these rules do not apply, except that `ctx_index` does not store
+files that the project's own Claude Code settings deny reading.
 
 ## How it is built
 

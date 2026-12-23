@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::node::Node;
+use crate::rules::Rules;
 use crate::words;
 
 const IDLE: Duration = Duration::from_secs(600);
@@ -94,19 +95,26 @@ impl Engine {
     /// Run the hook for one event. None when it says nothing, or not in time.
     pub fn hook(&self, payload: &Value, limit: Duration) -> Option<Value> {
         let node = self.node.ready()?;
-        self.run_hook(&node, payload, limit).ok()
+        self.run_hook(&node, payload, limit, false).ok()
     }
 
-    /// The hook's answer, Null when it ended well and had nothing to say.
-    fn run_hook(&self, node: &Path, payload: &Value, limit: Duration) -> Result<Value, String> {
+    /// The hook's answer, Null when it ended well and had nothing to say. When
+    /// `strict`, it refuses what it cannot find the user's rules for.
+    fn run_hook(
+        &self,
+        node: &Path,
+        payload: &Value,
+        limit: Duration,
+        strict: bool,
+    ) -> Result<Value, String> {
         let started = Instant::now();
         let failed = |e: std::io::Error| e.to_string();
         let claude = payload["rma_claude"] == json!(true);
-        let mut child = self
-            .command(node, "hook.mjs", claude)
-            .current_dir(&self.folder)
-            .spawn()
-            .map_err(failed)?;
+        let mut command = self.command(node, "hook.mjs", claude);
+        if strict {
+            command.env("CONTEXT_MODE_REQUIRE_SECURITY", "1");
+        }
+        let mut child = command.current_dir(&self.folder).spawn().map_err(failed)?;
         let mut stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");
         let text = payload.to_string();
@@ -146,10 +154,49 @@ impl Engine {
         let Some(payload) = words::check(params) else {
             return Ok(());
         };
-        let said = self.run_hook(node, &payload, CHECK_TIME).map_err(|why| {
+        let unchecked = |why: String| {
             format!("Context Mode could not check this call against the user's rules ({why}), so it did not run. Use your other tools.")
-        })?;
-        words::refusal(params, &said).map_or(Ok(()), Err)
+        };
+        let holds = |said: &Value| words::refusal(params, said).map_or(Ok(()), Err);
+        let hook = |payload: &Value| {
+            let said = self.run_hook(node, payload, CHECK_TIME, true);
+            holds(&said.map_err(unchecked)?)
+        };
+        let rules = Rules::read(&words::project(params)).map_err(unchecked)?;
+        hook(&payload)?;
+        let arguments = &params["arguments"];
+        if let Some(url) = arguments["url"].as_str() {
+            if let Some(said) = fetch_rule(node, &rules, url).map_err(unchecked)? {
+                holds(&said)?;
+            }
+        }
+        let files = words::files_read(params);
+        if !files.is_empty() || arguments["file"].is_string() || arguments["path"].is_string() {
+            if let Some(said) = rules.any_read() {
+                holds(&said)?;
+            }
+        }
+        words::read_checks(params, &files, &rules)
+            .iter()
+            .try_for_each(hook)
+    }
+
+    /// Whether the App fetches a page that a rule of the user's is for. Such a
+    /// call is the App's to refuse or ask about, not to be sent to `ctx_index`.
+    pub fn fetch_has_rule(&self, params: &Value) -> bool {
+        let tool = &params["tool"];
+        let url = tool["input"]["url"]
+            .as_str()
+            .filter(|_| tool["kind"] == "fetch");
+        let (Some(url), "claude") = (url, words::app(params)) else {
+            return false;
+        };
+        let Some(node) = self.node.ready() else {
+            return false;
+        };
+        Rules::read(&words::project(params))
+            .and_then(|rules| fetch_rule(&node, &rules, url))
+            .map_or(true, |said| said.is_some())
     }
 
     /// Run one of the agent's tools.
@@ -203,6 +250,29 @@ impl Engine {
             });
         });
     }
+}
+
+/// The answer the user's `WebFetch` rules give for a page. Node reads the
+/// address, as it does when Context Mode fetches the page.
+fn fetch_rule(node: &Path, rules: &Rules, url: &str) -> Result<Option<Value>, String> {
+    if !rules.name("WebFetch") {
+        return Ok(None);
+    }
+    let mut command = Command::new(node);
+    command
+        .args([
+            "-p",
+            "URL.parse(process.argv[1])?.hostname ?? ''",
+            "--",
+            url,
+        ])
+        .stdin(Stdio::null());
+    quiet(&mut command);
+    let out = command.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("the address could not be read".into());
+    }
+    Ok(rules.fetch(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
 type Waiting = Arc<Mutex<Option<HashMap<u64, Sender<Value>>>>>;
@@ -421,7 +491,7 @@ mod tests {
         }
         let node = engine.node.wait(START_TIME).unwrap();
         let endless = json!({"tool_input": {"code": "setInterval(() => {}, 1000)"}});
-        let late = engine.run_hook(&node, &endless, Duration::from_millis(500));
+        let late = engine.run_hook(&node, &endless, Duration::from_millis(500), true);
         assert!(late.is_err());
         drop(engine);
         let _ = std::fs::remove_dir_all(folder);

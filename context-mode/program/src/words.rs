@@ -6,6 +6,9 @@ use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
+use crate::rules::Rules;
+use crate::shell;
+
 /// What Context Mode calls its tools in Claude Code.
 const ITS_PREFIX: &str = "mcp__plugin_context-mode_context-mode__";
 /// Context Mode leaves an output of up to this many bytes as it is.
@@ -45,10 +48,12 @@ pub fn project(params: &Value) -> PathBuf {
     if let Some(folder) = params["chat"]["workspace"].as_str() {
         return PathBuf::from(folder);
     }
+    home().unwrap_or_default()
+}
+
+pub fn home() -> Option<PathBuf> {
     let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(home)
-        .map(PathBuf::from)
-        .unwrap_or_default()
+    std::env::var_os(home).map(PathBuf::from)
 }
 
 /// Which of Context Mode's own tools a name is, in any App's spelling.
@@ -197,6 +202,59 @@ pub fn check(params: &Value) -> Option<Value> {
     }))
 }
 
+/// The files a checked call's shell commands read.
+pub fn files_read(params: &Value) -> Vec<String> {
+    let arguments = &params["arguments"];
+    let shells = ["shell", "sh", "bash", "zsh", "dash", "ksh", "fish"];
+    let commands: Vec<&str> = match params["name"].as_str() {
+        Some("ctx_execute") => {
+            let language = arguments["language"].as_str().unwrap_or_default();
+            let language = language.to_lowercase();
+            let name = language.rsplit(['/', '\\']).next().unwrap_or_default();
+            let shell = shells.contains(&name.strip_suffix(".exe").unwrap_or(name));
+            arguments["code"]
+                .as_str()
+                .filter(|_| shell)
+                .into_iter()
+                .collect()
+        }
+        Some("ctx_batch") => {
+            let commands = arguments["commands"].as_array().into_iter().flatten();
+            commands.filter_map(Value::as_str).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut files = Vec::new();
+    for command in commands {
+        for file in shell::files_read(command, &project(params)) {
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+    }
+    files
+}
+
+/// What the hook is asked to hold files against the user's `Read` rules. It
+/// applies ask rules to its own tools alone, and those name one file a call.
+pub fn read_checks(params: &Value, files: &[String], rules: &Rules) -> Vec<Value> {
+    let event = |tool: &str, input: Value| {
+        json!({"session_id": "", "cwd": project(params), "rma_claude": true,
+            "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input})
+    };
+    let read = |rules: &[String]| rules.iter().any(|r| r.starts_with("Read("));
+    let mut checks = Vec::new();
+    if !files.is_empty() && read(&rules.deny) {
+        // With an offset, a large file is no reason to refuse.
+        checks.push(event("Read", json!({"filePaths": files, "offset": 1})));
+    }
+    if read(&rules.ask) {
+        let tool = format!("{ITS_PREFIX}ctx_index");
+        checks.extend(files.iter().map(|f| event(&tool, json!({"path": f}))));
+    }
+    checks
+}
+
 /// Why a checked call may not run, or None when it may.
 pub fn refusal(params: &Value, said: &Value) -> Option<String> {
     let said = &said["hookSpecificOutput"];
@@ -207,7 +265,7 @@ pub fn refusal(params: &Value, said: &Value) -> Option<String> {
     match said["permissionDecision"].as_str()? {
         "deny" => Some(why),
         "ask" => Some(format!(
-            "{why}\nThe user has to be asked first: do this with your own shell or read tool, which can ask them."
+            "{why}\nThe user has to be asked first: do this with your own shell, read or fetch tool, which can ask them."
         )),
         _ => None,
     }
@@ -364,6 +422,31 @@ mod tests {
         call["name"] = json!("ctx_batch");
         call["chat"]["harness"] = json!("codex");
         assert!(check(&call).is_none());
+    }
+
+    #[test]
+    fn files_are_checked_only_when_a_read_rule_could_cover_them() {
+        let call = |name: &str, arguments: Value| {
+            json!({"name": name, "arguments": arguments,
+                "chat": {"id": "c", "workspace": "/w", "harness": "claude"}})
+        };
+        let code = |language: &str| json!({"language": language, "code": "cat a b"});
+        for shell in ["shell", "bash", "/bin/sh", "C:\\Git\\bash.exe"] {
+            assert_eq!(files_read(&call("ctx_execute", code(shell))).len(), 2);
+        }
+        assert!(files_read(&call("ctx_execute", code("python"))).is_empty());
+        let batch = call("ctx_batch", json!({"commands": ["cat a", "head a b"]}));
+        let files = files_read(&batch);
+        assert_eq!(files.len(), 2);
+
+        let checks = |deny: &str, ask: &str, files: &[String]| {
+            let (deny, ask) = (vec![deny.to_string()], vec![ask.to_string()]);
+            read_checks(&batch, files, &Rules { deny, ask }).len()
+        };
+        assert_eq!(checks("Bash(rm *)", "Bash(ls)", &files), 0);
+        assert_eq!(checks("Read(x)", "Bash(ls)", &files), 1);
+        assert_eq!(checks("Read(x)", "Read(y)", &files), 3);
+        assert_eq!(checks("Read(x)", "Read(y)", &[]), 0);
     }
 
     #[test]

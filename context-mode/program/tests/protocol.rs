@@ -235,6 +235,99 @@ fn the_users_claude_code_rules_hold_for_its_tools() {
 }
 
 #[test]
+fn a_page_the_users_rules_cover_is_not_fetched() {
+    let mut plugin = Plugin::start("pages");
+    plugin.tool("ctx_stats", json!({}));
+    // No page is there, so one that is asked for fails in another way.
+    let gone = json!({"url": "http://127.0.0.1:9/"});
+    plugin.app = "claude";
+    for (deny, url) in [
+        ("WebFetch", "http://127.0.0.1:9/"),
+        ("WebFetch(domain:127.0.0.1)", "http://127.0.0.1:9/"),
+        (
+            "WebFetch(domain:*.example.com)",
+            "https:\\\\user@API.ex%61mple.com:1/x",
+        ),
+    ] {
+        plugin.rules("claude", json!({"deny": [deny]}));
+        let why = plugin.refused("ctx_index", json!({"url": url}));
+        assert!(
+            why.contains(&format!("matches deny pattern {deny}")),
+            "{why}"
+        );
+    }
+    plugin.rules("claude", json!({"deny": ["WebFetch(domain:example.com)"]}));
+    let why = plugin.refused("ctx_index", gone.clone());
+    assert!(!why.contains("pattern"), "{why}");
+    // The App's own fetch is sent to `ctx_index`, unless the App has to ask.
+    assert!(plugin.before("fetch", gone.clone())["deny"].is_string());
+    plugin.rules("project/.claude", json!({"ask": ["WebFetch"]}));
+    assert_eq!(plugin.before("fetch", gone.clone()), json!({}));
+    let why = plugin.refused("ctx_index", gone.clone());
+    assert!(why.contains("asked first"), "{why}");
+    plugin.app = "codex";
+    let why = plugin.refused("ctx_index", gone);
+    assert!(!why.contains("asked first"), "{why}");
+}
+
+#[test]
+fn a_command_does_not_print_a_file_the_users_rules_cover() {
+    let mut plugin = Plugin::start("files");
+    let rules = json!({"deny": ["Read(./.env)"], "ask": ["Read(*.key)"]});
+    plugin.rules("claude", rules);
+    let project = plugin.folder.join("project");
+    std::fs::create_dir_all(project.join("sub")).unwrap();
+    for file in [".env", "sub/.env", "a.key"] {
+        std::fs::write(project.join(file), "KEY=hidden").unwrap();
+    }
+    // Its size is no reason to refuse it.
+    std::fs::write(project.join("big.log"), long_log().repeat(12)).unwrap();
+    let shell = |code: &str| json!({"language": "shell", "code": code});
+    let batch = |command: &str| json!({"commands": ["echo hi", command], "queries": ["KEY"]});
+
+    plugin.app = "claude";
+    for (command, says) in [
+        ("cat big.log .env", "matches deny pattern Read(./.env)"),
+        ("wc -c < .env", "matches deny pattern Read(./.env)"),
+        ("head -n 1 a.key", "asked first"),
+    ] {
+        for (name, arguments) in [
+            ("ctx_execute", shell(command)),
+            ("ctx_batch", batch(command)),
+        ] {
+            let why = plugin.refused(name, arguments);
+            assert!(why.contains(says), "{command}: {why}");
+        }
+    }
+    plugin.tool("ctx_execute", shell("cat big.log | tail -n 1"));
+    plugin.tool("ctx_execute", shell("cd sub && cat .env"));
+    plugin.tool("ctx_execute", shell("ls .env a.key"));
+    plugin.rules("claude", json!({"deny": ["Read"]}));
+    plugin.refused("ctx_execute", shell("cat big.log"));
+    plugin.tool("ctx_execute", shell("ls"));
+    plugin.app = "codex";
+    plugin.tool("ctx_execute", shell("cat .env"));
+}
+
+#[test]
+fn nothing_runs_when_a_settings_file_cannot_be_read() {
+    let mut plugin = Plugin::start("broken");
+    let run = json!({"language": "shell", "code": "echo RAN"});
+    // No settings at all are no rules.
+    plugin.app = "claude";
+    plugin.tool("ctx_execute", run.clone());
+    plugin.rules("project/.claude", json!({"deny": []}));
+    plugin.rules("claude", json!({}));
+    let file = plugin.folder.join("claude/settings.json");
+    std::fs::write(&file, "{\"permissions\": {\"deny\": [\"Bash(rm *)\"],}}").unwrap();
+    let why = plugin.refused("ctx_execute", run.clone());
+    assert!(why.contains("could not check"), "{why}");
+    assert!(why.contains("settings.json"), "{why}");
+    plugin.app = "codex";
+    plugin.tool("ctx_execute", run);
+}
+
+#[test]
 fn a_projects_claude_code_rules_do_not_hold_in_other_apps() {
     let mut plugin = Plugin::start("others");
     plugin.tool("ctx_stats", json!({}));

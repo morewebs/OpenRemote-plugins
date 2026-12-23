@@ -5,6 +5,8 @@
 
 mod engine;
 mod node;
+mod rules;
+mod shell;
 mod words;
 
 use std::collections::HashMap;
@@ -48,6 +50,10 @@ fn hook(method: &str, params: &Value, engine: &Engine, notes: &SyncSender<Value>
     // Context Mode leaves a short output as it is and only remembers the call.
     if method == "chat/tool_end" && !words::may_change(params) {
         let _ = notes.try_send(payload);
+        return json!({});
+    }
+    // The App has a rule of the user's for this page, and applies it itself.
+    if method == "chat/tool_start" && engine.fetch_has_rule(params) {
         return json!({});
     }
     let reply = engine.hook(&payload, HOOK_TIME);
