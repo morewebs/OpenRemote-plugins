@@ -98,6 +98,41 @@
           ]
         }
       }
+    },
+    {
+      "name": "context-mode",
+      "displayName": "Context Mode",
+      "description": "Longer chats that cost less: big logs, files and web pages stay out of the agent's context, and it picks up where it left off after a compaction. Works in Claude Code, Codex, OpenCode, Pi and Grok; how much it saves depends on the App. Uses Node 24.15 or later, and downloads its own copy if you don't have it.",
+      "version": "0.1.0",
+      "author": {
+        "name": "moreweb",
+        "url": "https://moreweb.space"
+      },
+      "homepage": "https://github.com/morewebs/OpenRemote-plugins/tree/master/context-mode",
+      "license": "AGPL-3.0-only AND Elastic-2.0",
+      "category": "productivity",
+      "keywords": [
+        "context-mode",
+        "context",
+        "tokens",
+        "memory",
+        "new"
+      ],
+      "source": "./context-mode",
+      "metadata": {
+        "openremote": {
+          "runtime": "process",
+          "requires": [
+            "tool_hooks"
+          ],
+          "powers": [
+            "run_programs",
+            "read_chats",
+            "agent_tools",
+            "network"
+          ]
+        }
+      }
     }
   ]
 }

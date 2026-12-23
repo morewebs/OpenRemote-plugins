@@ -17,7 +17,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 
 ## Plugins and crates
 
-- `context-mode/` - Process tool and tool hook plugin that runs Context Mode; standalone Rust crate at `context-mode/program/`. `context-mode/engine/` holds Context Mode's released files, byte for byte (see its README before updating them). It is not in the catalog yet: list it with its first CI-built programs, once an RMA with `tool_hooks` is released.
+- `context-mode/` - Process tool and tool hook plugin that runs Context Mode; standalone Rust crate at `context-mode/program/`. `context-mode/engine/` holds Context Mode's released files, byte for byte (see its README before updating them). It needs RMA 0.6.21, the first release with `tool_hooks`.
 - `dictation/` — JavaScript composer plugin (`dictation.js`, `openremote.json`).
 - `freebuff/` — Process harness plugin; Rust driver crate at `freebuff/driver/`.
 - `hindsight/` - Process tool and turn hook plugin for Hindsight memory, not listed until a stable RMA has turn hooks; standalone Rust crate at `hindsight/program/`.
