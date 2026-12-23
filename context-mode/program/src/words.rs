@@ -11,6 +11,23 @@ const ITS_PREFIX: &str = "mcp__plugin_context-mode_context-mode__";
 /// Context Mode leaves an output of up to this many bytes as it is.
 const LEFT_ALONE: usize = 4096;
 
+/// How Context Mode's refusals begin when a rule in Claude Code's settings is
+/// behind them. Its others are advice on keeping large output out.
+const RULE_REFUSALS: [&str; 3] = [
+    "Blocked by security policy: matches deny pattern",
+    "context-mode: your deny rules could not be read",
+    "context-mode: could not parse this command; it may be blocked by your own rules",
+];
+/// Files that tell an agent how to work.
+const INSTRUCTION_FILES: [&str; 6] = [
+    "skill.md",
+    "agents.md",
+    "agents.override.md",
+    "claude.md",
+    "claude.local.md",
+    "gemini.md",
+];
+
 /// What an agent is told of Context Mode as its conversation begins: the
 /// server's own instructions, which an App would show for a server of its own.
 const INSTRUCTIONS: &str = "context-mode keeps large output out of the conversation.
@@ -73,15 +90,44 @@ fn tool(params: &Value) -> Option<(String, Value)> {
     Some((named.to_string(), Value::Object(input)))
 }
 
+/// A file in a folder called `skills`, or one of the files above.
+fn instruction_path(path: &str) -> bool {
+    let path = path.replace('\\', "/").to_lowercase();
+    let parts: Vec<&str> = path.split('/').collect();
+    let (file, folders) = parts.split_last().expect("split gives one");
+    INSTRUCTION_FILES.contains(file)
+        || folders.contains(&"skills")
+        || (*file == "skills" && !folders.is_empty())
+}
+
+/// Whether the call reads an agent's instructions, or is a command that names
+/// such a file.
+fn instructions(params: &Value) -> bool {
+    let input = &params["tool"]["input"];
+    match params["tool"]["kind"].as_str() {
+        Some("read") => input["path"].as_str().is_some_and(instruction_path),
+        Some("shell") => input["command"].as_str().is_some_and(|command| {
+            command
+                .split(|c: char| c.is_whitespace() || "'\"`;|&()<>=,".contains(c))
+                .filter(|word| !word.contains("://"))
+                .flat_map(|word| word.split(':'))
+                .any(instruction_path)
+        }),
+        _ => false,
+    }
+}
+
 /// Whether Context Mode may put other words in this output's place. An App's
 /// other tools give the agent instructions, not data: a skill, a tool's
-/// arguments, the agent's own list of steps. Those are never cut.
+/// arguments, the agent's own list of steps. Those are never cut, and nor is
+/// an instruction file that is read like any other.
 pub fn may_change(params: &Value) -> bool {
     let data = ["shell", "read", "search", "fetch", "mcp"];
     data.contains(&params["tool"]["kind"].as_str().unwrap_or_default())
         && params["can_replace"] == json!(true)
         && params["is_error"] != json!(true)
         && params["output"].as_str().map_or(0, str::len) > LEFT_ALONE
+        && !instructions(params)
 }
 
 /// The event as Context Mode's hook reads it, or None when it is not for it.
@@ -132,6 +178,51 @@ pub fn payload(method: &str, params: &Value) -> Option<Value> {
     Some(event)
 }
 
+/// A call of one of Context Mode's own tools, for its hook to hold against the
+/// user's Claude Code rules. None when there is nothing to check: in another
+/// App's chat, or for a tool that only handles what is already stored.
+pub fn check(params: &Value) -> Option<Value> {
+    let name = params["name"].as_str()?;
+    let stored = ["ctx_search", "ctx_stats", "ctx_resume", "ctx_purge"];
+    if app(params) != "claude" || stored.contains(&name) {
+        return None;
+    }
+    Some(json!({
+        "session_id": params["chat"]["id"],
+        "cwd": project(params),
+        "rma_claude": true,
+        "hook_event_name": "PreToolUse",
+        "tool_name": format!("{ITS_PREFIX}{name}"),
+        "tool_input": params["arguments"],
+    }))
+}
+
+/// Why a checked call may not run, or None when it may.
+pub fn refusal(params: &Value, said: &Value) -> Option<String> {
+    let said = &said["hookSpecificOutput"];
+    let why = said["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or("Context Mode refused the call");
+    let why = rename(why, app(params));
+    match said["permissionDecision"].as_str()? {
+        "deny" => Some(why),
+        "ask" => Some(format!(
+            "{why}\nThe user has to be asked first: do this with your own shell or read tool, which can ask them."
+        )),
+        _ => None,
+    }
+}
+
+/// Whether a refusal holds: a Claude Code rule for Claude Code's chats alone,
+/// and advice on size for all but an agent's instructions.
+fn holds(why: &str, params: &Value) -> bool {
+    if RULE_REFUSALS.iter().any(|r| why.starts_with(r)) {
+        app(params) == "claude"
+    } else {
+        !instructions(params)
+    }
+}
+
 /// The hook's answer as RMA reads one.
 pub fn reply(method: &str, params: &Value, said: Option<&Value>) -> Value {
     let said = said.map_or(&Value::Null, |s| &s["hookSpecificOutput"]);
@@ -147,7 +238,10 @@ pub fn reply(method: &str, params: &Value, said: Option<&Value>) -> Value {
         "chat/turn_start" => text(&said["additionalContext"])
             .map_or(json!({}), |context| json!({"context": context})),
         "chat/tool_start" if said["permissionDecision"] == "deny" => {
-            text(&said["permissionDecisionReason"]).map_or(json!({}), |why| json!({"deny": why}))
+            let why = &said["permissionDecisionReason"];
+            text(why)
+                .filter(|_| why.as_str().is_some_and(|why| holds(why, params)))
+                .map_or(json!({}), |why| json!({"deny": why}))
         }
         "chat/tool_end" => {
             let new = &said["updatedToolOutput"];
@@ -248,6 +342,31 @@ mod tests {
     }
 
     #[test]
+    fn its_own_tools_are_checked_in_claude_code() {
+        let mut call = json!({"name": "ctx_batch", "arguments": {"commands": ["ls"]},
+            "chat": {"id": "c", "workspace": "/w", "harness": "claude"}});
+        let asked = check(&call).unwrap();
+        assert_eq!(asked["tool_name"], format!("{ITS_PREFIX}ctx_batch"));
+        assert_eq!(asked["tool_input"], call["arguments"]);
+        let said = |decision: &str| {
+            json!({"hookSpecificOutput": {"permissionDecision": decision,
+                "permissionDecisionReason": format!("See {ITS_PREFIX}ctx_search")}})
+        };
+        let why = refusal(&call, &said("deny")).unwrap();
+        assert_eq!(why, "See mcp__openremote__context-mode__ctx_search");
+        assert!(refusal(&call, &said("ask"))
+            .unwrap()
+            .contains("your own shell"));
+        assert!(refusal(&call, &said("allow")).is_none());
+        assert!(refusal(&call, &Value::Null).is_none());
+        call["name"] = json!("ctx_search");
+        assert!(check(&call).is_none());
+        call["name"] = json!("ctx_batch");
+        call["chat"]["harness"] = json!("codex");
+        assert!(check(&call).is_none());
+    }
+
+    #[test]
     fn answers_name_the_tools_as_the_agent_knows_them() {
         let said = json!({"hookSpecificOutput": {"updatedToolOutput": [{"type": "text", "text":
             "Cut. Call mcp__plugin_context-mode_context-mode__ctx_search({source:\"s1\"}) Or run: node 'x' s1"}]}});
@@ -265,6 +384,63 @@ mod tests {
         assert!(may_change(&end("mcp", "mcp__github__list", &long)));
         for name in ["search_tool", "execute", "ToolSearch", "Skill"] {
             assert!(!may_change(&end("other", name, &long)), "{name}");
+        }
+    }
+
+    #[test]
+    fn skills_and_instruction_files_stay_whole() {
+        let long = "a line\n".repeat(2_000);
+        let call = |kind: &str, field: &str, value: &str| {
+            let mut call = end(kind, "some_tool", &long);
+            call["tool"]["input"] = json!({field: value});
+            call
+        };
+        let refused = |reason: &str| {
+            json!({"hookSpecificOutput": {"permissionDecision": "deny",
+                "permissionDecisionReason": reason}})
+        };
+        for path in [
+            "/home/me/.codex/skills/pdf/SKILL.md",
+            "/home/me/.grok/skills/pdf/forms.md",
+            "/home/me/.config/opencode/skills/pdf/forms.md",
+            "/home/me/.pi/agent/skills/pdf/forms.md",
+            "C:\\Users\\me\\.agents\\Skills\\pdf\\forms.md",
+            "skill.md",
+            "docs/AGENTS.md",
+            "D:\\work\\claude.md",
+        ] {
+            for call in [
+                call("read", "path", path),
+                call("shell", "command", &format!("cat '{path}' | head -400")),
+            ] {
+                assert!(!may_change(&call), "{path}");
+                let large = reply("chat/tool_start", &call, Some(&refused("Read it in parts")));
+                assert_eq!(large, json!({}), "{path}");
+                let mut claude = call;
+                claude["chat"]["harness"] = json!("claude");
+                let rule = refused("Blocked by security policy: matches deny pattern Read(x)");
+                let ruled = reply("chat/tool_start", &claude, Some(&rule));
+                assert!(ruled["deny"].is_string(), "{path}");
+            }
+        }
+        assert!(may_change(&call("read", "path", "src/skills.log")));
+        for command in ["npm test", "grep skills a.log", "curl https://a.b/skills/c"] {
+            assert!(may_change(&call("shell", "command", command)), "{command}");
+        }
+    }
+
+    #[test]
+    fn claude_codes_rules_are_for_its_own_chats() {
+        let mut call = end("shell", "Bash", "");
+        for reason in RULE_REFUSALS {
+            let said = json!({"hookSpecificOutput": {"permissionDecision": "deny",
+                "permissionDecisionReason": format!("{reason} Bash(npm *)")}});
+            for app in ["codex", "grok", "opencode", "pi"] {
+                call["chat"]["harness"] = json!(app);
+                assert_eq!(reply("chat/tool_start", &call, Some(&said)), json!({}));
+            }
+            call["chat"]["harness"] = json!("claude");
+            assert!(reply("chat/tool_start", &call, Some(&said))["deny"].is_string());
         }
     }
 

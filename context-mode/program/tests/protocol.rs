@@ -13,6 +13,7 @@ struct Plugin {
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     folder: PathBuf,
+    app: &'static str,
 }
 
 impl Plugin {
@@ -22,6 +23,7 @@ impl Plugin {
         let mut child = Command::new(env!("CARGO_BIN_EXE_context-mode-plugin"))
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
             .env("OPENREMOTE_PLUGIN_DATA", folder.join("data"))
+            .env("CLAUDE_CONFIG_DIR", folder.join("claude"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -31,29 +33,64 @@ impl Plugin {
             stdout: BufReader::new(child.stdout.take().unwrap()),
             child,
             folder,
+            app: "codex",
         };
         assert_eq!(plugin.ask("initialize", json!({}))["protocol"], 1);
         plugin
     }
 
+    fn send(&mut self, message: Value) {
+        writeln!(self.stdin, "{message}").unwrap();
+    }
+
     fn ask(&mut self, method: &str, params: Value) -> Value {
-        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        writeln!(self.stdin, "{ask}").unwrap();
+        self.send(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}));
+        self.answer()
+    }
+
+    fn answer(&mut self) -> Value {
         let mut line = String::new();
         self.stdout.read_line(&mut line).unwrap();
         serde_json::from_str::<Value>(&line).unwrap()["result"].take()
     }
 
     fn chat(&self) -> Value {
-        json!({"id": "chat-1", "workspace": self.folder.join("project"), "harness": "codex"})
+        json!({"id": "chat-1", "workspace": self.folder.join("project"), "harness": self.app})
+    }
+
+    fn call(&mut self, name: &str, arguments: Value) -> Value {
+        let chat = self.chat();
+        let params = json!({"name": name, "arguments": arguments, "chat": chat});
+        self.ask("tools/call", params)
     }
 
     fn tool(&mut self, name: &str, arguments: Value) -> String {
-        let chat = self.chat();
-        let params = json!({"name": name, "arguments": arguments, "chat": chat});
-        let result = self.ask("tools/call", params);
+        let result = self.call(name, arguments);
         assert_eq!(result["isError"], false, "{result}");
         result["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    fn refused(&mut self, name: &str, arguments: Value) -> String {
+        let result = self.call(name, arguments);
+        assert_eq!(result["isError"], true, "{result}");
+        result["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    fn before(&mut self, kind: &str, input: Value) -> Value {
+        let chat = self.chat();
+        let tool = json!({"name": "some_tool", "kind": kind, "input": input});
+        self.ask(
+            "chat/tool_start",
+            json!({"chat": chat, "turn": 0, "call": "c1", "tool": tool}),
+        )
+    }
+
+    /// Claude Code settings, in the user's folder or the project's `.claude`.
+    fn rules(&self, folder: &str, permissions: Value) {
+        let folder = self.folder.join(folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let settings = json!({"permissions": permissions}).to_string();
+        std::fs::write(folder.join("settings.json"), settings).unwrap();
     }
 
     fn after(&mut self, kind: &str, input: Value, output: &str) -> Value {
@@ -164,4 +201,110 @@ fn a_new_chat_is_told_about_the_tools() {
     );
     let context = said["context"].as_str().unwrap_or_default();
     assert!(context.contains("ctx_execute"), "{said}");
+}
+
+#[test]
+fn the_users_claude_code_rules_hold_for_its_tools() {
+    let mut plugin = Plugin::start("rules");
+    let rules = json!({"deny": ["Bash(echo SECRET*)", "Read(./.env)"], "ask": ["Bash(echo ASK*)"]});
+    plugin.rules("claude", rules);
+    std::fs::write(plugin.folder.join("project/.env"), "KEY=hidden").unwrap();
+    let shell = |code: &str| json!({"language": "shell", "code": code});
+    let print = "console.log(require('fs').readFileSync(process.env.CTX_FILE, 'utf8'))";
+    let file = json!({"language": "javascript", "code": print, "file": ".env"});
+    let batch = json!({"commands": ["echo SECRET hi"], "queries": ["hi"]});
+
+    plugin.app = "claude";
+    for (name, arguments) in [
+        ("ctx_execute", shell("echo SECRET hi")),
+        ("ctx_execute", file),
+        ("ctx_batch", batch.clone()),
+    ] {
+        let why = plugin.refused(name, arguments);
+        assert!(why.contains("matches deny pattern"), "{why}");
+    }
+    let why = plugin.refused("ctx_execute", shell("echo ASK me"));
+    assert!(why.contains("your own shell"), "{why}");
+    assert!(plugin
+        .tool("ctx_execute", shell("echo fine"))
+        .contains("fine"));
+
+    // Not the rules of other Apps' chats.
+    plugin.app = "codex";
+    plugin.tool("ctx_batch", batch);
+}
+
+#[test]
+fn a_projects_claude_code_rules_do_not_hold_in_other_apps() {
+    let mut plugin = Plugin::start("others");
+    plugin.tool("ctx_stats", json!({}));
+    plugin.rules("project/.claude", json!({"deny": ["Bash(npm *)"]}));
+    let test = json!({"command": "npm test"});
+    assert_eq!(plugin.before("shell", test.clone()), json!({}));
+    plugin.app = "claude";
+    assert!(plugin.before("shell", test)["deny"].is_string());
+}
+
+#[test]
+fn a_skill_is_read_whole() {
+    let mut plugin = Plugin::start("skill");
+    plugin.tool("ctx_stats", json!({}));
+    let folder = plugin.folder.join("project/.codex/skills/pdf");
+    std::fs::create_dir_all(&folder).unwrap();
+    let text = long_log().repeat(12);
+    let file = folder.join("SKILL.md");
+    std::fs::write(&file, &text).unwrap();
+    let read = json!({"path": file});
+    assert_eq!(plugin.before("read", read.clone()), json!({}));
+    assert_eq!(plugin.after("read", read, &text), json!({}));
+    let shell = json!({"command": format!("cat '{}'", file.display())});
+    assert_eq!(plugin.before("shell", shell.clone()), json!({}));
+    assert_eq!(plugin.after("shell", shell, &text), json!({}));
+}
+
+#[test]
+fn code_runs_in_the_project_and_the_project_can_be_removed() {
+    let mut plugin = Plugin::start("folder");
+    let project = plugin.folder.join("project");
+    let code = "require('fs').writeFileSync('here.txt', '')";
+    plugin.tool(
+        "ctx_execute",
+        json!({"language": "javascript", "code": code}),
+    );
+    assert!(project.join("here.txt").exists());
+    // The server is still running.
+    std::fs::remove_dir_all(&project).unwrap();
+}
+
+#[test]
+fn a_cancelled_call_stops_its_code() {
+    let mut plugin = Plugin::start("cancel");
+    let ticks = plugin.folder.join("project/ticks");
+    let count = || std::fs::read_to_string(&ticks).map_or(0, |t| t.len());
+    let code = "setInterval(() => require('fs').appendFileSync('ticks', '.'), 50)";
+    let arguments = json!({"language": "javascript", "code": code});
+    let call = json!({"name": "ctx_execute", "arguments": arguments, "chat": plugin.chat()});
+    let cancel =
+        |id: &str| json!({"jsonrpc": "2.0", "method": "call/cancelled", "params": {"id": id}});
+    let start =
+        |id: &str| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": call});
+
+    // At once, before the server has it.
+    plugin.send(start("a"));
+    plugin.send(cancel("a"));
+    assert_eq!(plugin.answer()["isError"], true);
+    assert_eq!(count(), 0);
+
+    plugin.send(start("b"));
+    let started = Instant::now();
+    while count() == 0 {
+        assert!(started.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    plugin.send(cancel("b"));
+    assert_eq!(plugin.answer()["isError"], true);
+    std::thread::sleep(Duration::from_secs(2));
+    let left = count();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(count(), left);
 }

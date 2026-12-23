@@ -7,15 +7,16 @@ mod engine;
 mod node;
 mod words;
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use engine::Engine;
+use engine::{Cancel, Engine};
 use node::Node;
 
 /// Within the time RMA gives all plugins over one call.
@@ -53,9 +54,9 @@ fn hook(method: &str, params: &Value, engine: &Engine, notes: &SyncSender<Value>
     words::reply(method, params, reply.as_ref())
 }
 
-fn tool(params: &Value, engine: &Engine) -> Value {
+fn tool(params: &Value, engine: &Engine, cancel: &Cancel) -> Value {
     let said = |text: &str| json!({"content": [{"type": "text", "text": text}], "isError": true});
-    match engine.tool(params, NODE_WAIT) {
+    match engine.tool(params, NODE_WAIT, cancel) {
         Ok(result) => words::named(&result, words::app(params)),
         Err(why) => said(&why),
     }
@@ -80,6 +81,9 @@ fn main() {
         }
     });
 
+    // The tool calls that are running, by RMA's id for each.
+    let calls: Arc<Mutex<HashMap<String, Arc<Cancel>>>> = Arc::default();
+
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
@@ -89,6 +93,13 @@ fn main() {
         let method = message["method"].as_str().unwrap_or("").to_string();
         let params = message["params"].take();
         let Some(id) = message.get("id").cloned() else {
+            // Nobody waits for that call any more.
+            if method == "call/cancelled" {
+                let call = calls.lock().unwrap().remove(&params["id"].to_string());
+                if let Some(call) = call {
+                    call.cancel();
+                }
+            }
             continue;
         };
         match method.as_str() {
@@ -101,8 +112,14 @@ fn main() {
                 std::thread::spawn(move || answer(&id, hook(&method, &params, &engine, &notes)));
             }
             "tools/call" => {
-                let engine = engine.clone();
-                std::thread::spawn(move || answer(&id, tool(&params, &engine)));
+                let (engine, calls) = (engine.clone(), calls.clone());
+                let cancel = Arc::new(Cancel::default());
+                calls.lock().unwrap().insert(id.to_string(), cancel.clone());
+                std::thread::spawn(move || {
+                    let result = tool(&params, &engine, &cancel);
+                    calls.lock().unwrap().remove(&id.to_string());
+                    answer(&id, result);
+                });
             }
             other => send(json!({"jsonrpc": "2.0", "id": id,
                     "error": {"code": -32601, "message": format!("no method {other}")}})),

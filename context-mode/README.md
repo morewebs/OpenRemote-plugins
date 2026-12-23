@@ -12,8 +12,9 @@ It needs an RMA with plugin tool hooks. An older RMA refuses it at review.
   the agent reads the parts that matter: the failing test, not the 900 that
   passed. It can look up the rest whenever it needs it. The chat still shows
   you the full output.
-- A very large file is not read whole. The agent is told to read a part of it,
-  or to work the answer out with a few lines of code.
+- Skills and instruction files such as `AGENTS.md` are always read whole.
+- Any other very large file is not read whole. The agent is told to read a part
+  of it, or to work the answer out with a few lines of code.
 - When a long chat is compacted, or picked up again another day, the agent is
   reminded what you asked for and where it was.
 - Agents get seven tools: `ctx_execute`, `ctx_batch`, `ctx_index`,
@@ -29,12 +30,16 @@ If anything goes wrong with it, the chat goes on as if the plugin were off.
 ## What it stores, sends and runs
 
 - What it keeps out of a chat is stored in the plugin's own data folder. RMA
-  deletes that folder with the plugin.
+  does not delete that folder with the plugin: it is `plugin-data/context-mode`
+  inside RMA's data folder, and you can delete it once the plugin is removed.
 - Nothing is sent anywhere. `ctx_index` fetches a web page when the agent asks
   for one.
 - `ctx_execute` and `ctx_batch` run the agent's code on your computer as you,
   like the agent's own shell. Your App asks before using them as it does for
-  any plugin tool.
+  any plugin tool. In Claude Code, what your `deny` and `ask` rules cover does
+  not run through these tools, and nothing does when the rules cannot be
+  checked. In other Apps those rules do not apply, except that `ctx_index` does
+  not store files that the project's own Claude Code settings deny reading.
 - Context Mode runs on Node 24.15 or later. If you do not have it, the plugin
   downloads Node 24.22.1 from nodejs.org once (30 to 95 MB),
   checks it against the hash in its source, and keeps it in its data folder.

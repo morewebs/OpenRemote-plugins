@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,8 +17,12 @@ use crate::words;
 
 const IDLE: Duration = Duration::from_secs(600);
 const START_TIME: Duration = Duration::from_secs(20);
+/// How long the check of a tool against the user's rules may take.
+const CHECK_TIME: Duration = Duration::from_secs(10);
 /// The longest Context Mode lets a tool run, and a little over.
 const TOOL_TIME: Duration = Duration::from_secs(605);
+
+const CANCELLED: &str = "the call was cancelled";
 
 /// No console window of its own on Windows.
 pub fn quiet(command: &mut Command) {
@@ -34,12 +38,14 @@ pub fn quiet(command: &mut Command) {
 
 /// A project folder, and whether its chat is Claude Code's.
 type Place = (PathBuf, bool);
+/// A place's server. Held while one starts, so that other places need not wait.
+type Slot = Arc<Mutex<Option<Arc<Server>>>>;
 
 pub struct Engine {
     folder: PathBuf,
     data: PathBuf,
     node: Arc<Node>,
-    servers: Mutex<HashMap<Place, Arc<Server>>>,
+    servers: Mutex<HashMap<Place, Slot>>,
 }
 
 impl Engine {
@@ -88,14 +94,21 @@ impl Engine {
     /// Run the hook for one event. None when it says nothing, or not in time.
     pub fn hook(&self, payload: &Value, limit: Duration) -> Option<Value> {
         let node = self.node.ready()?;
+        self.run_hook(&node, payload, limit).ok()
+    }
+
+    /// The hook's answer, Null when it ended well and had nothing to say.
+    fn run_hook(&self, node: &Path, payload: &Value, limit: Duration) -> Result<Value, String> {
+        let started = Instant::now();
+        let failed = |e: std::io::Error| e.to_string();
         let claude = payload["rma_claude"] == json!(true);
         let mut child = self
-            .command(&node, "hook.mjs", claude)
+            .command(node, "hook.mjs", claude)
             .current_dir(&self.folder)
             .spawn()
-            .ok()?;
-        let mut stdin = child.stdin.take()?;
-        let mut stdout = child.stdout.take()?;
+            .map_err(failed)?;
+        let mut stdin = child.stdin.take().expect("piped");
+        let mut stdout = child.stdout.take().expect("piped");
         let text = payload.to_string();
         std::thread::spawn(move || {
             let _ = stdin.write_all(text.as_bytes());
@@ -103,23 +116,51 @@ impl Engine {
         let (done, said) = channel();
         std::thread::spawn(move || {
             let mut out = String::new();
-            let _ = stdout.read_to_string(&mut out);
-            let _ = done.send(out);
+            if stdout.read_to_string(&mut out).is_ok() {
+                let _ = done.send(out);
+            }
         });
         let out = said.recv_timeout(limit);
         if out.is_err() {
             let _ = child.kill();
         }
         // It may still be writing to its store after it answered.
+        let (ended, end) = channel();
         std::thread::spawn(move || {
-            let _ = child.wait();
+            let _ = ended.send(child.wait());
         });
-        serde_json::from_str(&out.ok()?).ok()
+        let out = out.map_err(|_| "no answer in time")?;
+        if !out.trim().is_empty() {
+            return serde_json::from_str(&out).map_err(|e| e.to_string());
+        }
+        match end.recv_timeout(limit.saturating_sub(started.elapsed())) {
+            Ok(Ok(status)) if status.success() => Ok(Value::Null),
+            _ => Err("it stopped without an answer".into()),
+        }
+    }
+
+    /// Hold a call of one of the agent's tools against the user's Claude Code
+    /// rules, which the App does not know to apply to it. Without an answer
+    /// the call does not run.
+    fn check(&self, node: &Path, params: &Value) -> Result<(), String> {
+        let Some(payload) = words::check(params) else {
+            return Ok(());
+        };
+        let said = self.run_hook(node, &payload, CHECK_TIME).map_err(|why| {
+            format!("Context Mode could not check this call against the user's rules ({why}), so it did not run. Use your other tools.")
+        })?;
+        words::refusal(params, &said).map_or(Ok(()), Err)
     }
 
     /// Run one of the agent's tools.
-    pub fn tool(&self, params: &Value, node_wait: Duration) -> Result<Value, String> {
+    pub fn tool(
+        &self,
+        params: &Value,
+        node_wait: Duration,
+        cancel: &Cancel,
+    ) -> Result<Value, String> {
         let node = self.node.wait(node_wait)?;
+        self.check(&node, params)?;
         let place = (words::project(params), words::app(params) == "claude");
         let server = self.server(&node, &place)?;
         let call = json!({
@@ -127,33 +168,69 @@ impl Engine {
             "arguments": params["arguments"],
             "_meta": {"sessionId": params["chat"]["id"]},
         });
-        server.call("tools/call", call, TOOL_TIME)
+        server.call("tools/call", call, TOOL_TIME, cancel)
     }
 
     fn server(&self, node: &Path, place: &Place) -> Result<Arc<Server>, String> {
-        let mut servers = self.servers.lock().unwrap();
-        if let Some(server) = servers.get(place).filter(|s| s.alive()) {
+        let slot = {
+            let mut servers = self.servers.lock().unwrap();
+            servers.entry(place.clone()).or_default().clone()
+        };
+        let mut slot = slot.lock().unwrap();
+        if let Some(server) = slot.as_ref().filter(|s| s.alive()) {
             server.touch();
             return Ok(server.clone());
         }
+        std::fs::create_dir_all(&self.data).map_err(|e| e.to_string())?;
         let mut command = self.command(node, "server.mjs", place.1);
+        // Not run in the project: Windows keeps a program's folder from being
+        // removed or renamed.
         command
             .env("CLAUDE_PROJECT_DIR", &place.0)
-            .current_dir(&place.0);
+            .current_dir(&self.data);
         let server = Arc::new(Server::start(command)?);
-        servers.insert(place.clone(), server.clone());
+        *slot = Some(server.clone());
         Ok(server)
     }
 
     pub fn stop_idle_servers(self: Arc<Self>) {
         std::thread::spawn(move || loop {
             std::thread::sleep(Duration::from_secs(60));
-            self.servers.lock().unwrap().retain(|_, s| !s.idle());
+            self.servers.lock().unwrap().retain(|_, slot| {
+                // One that cannot be locked is starting a server.
+                slot.try_lock()
+                    .map_or(true, |s| s.as_ref().is_some_and(|s| !s.idle()))
+            });
         });
     }
 }
 
 type Waiting = Arc<Mutex<Option<HashMap<u64, Sender<Value>>>>>;
+
+/// Lets a tool call be stopped from outside, before or while a server has it.
+#[derive(Default)]
+pub struct Cancel(Mutex<Stop>);
+
+#[derive(Default)]
+struct Stop {
+    stopped: bool,
+    /// Where the call waits for its answer, once a server has it.
+    asked: Option<(Waiting, u64)>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut stop = self.0.lock().unwrap();
+        stop.stopped = true;
+        if let Some((waiting, id)) = stop.asked.take() {
+            let asked = waiting.lock().unwrap().as_mut().and_then(|w| w.remove(&id));
+            if let Some(asked) = asked {
+                // Null is no answer a server gives.
+                let _ = asked.send(Value::Null);
+            }
+        }
+    }
+}
 
 /// One running Context Mode server, spoken to in MCP over stdio.
 struct Server {
@@ -207,7 +284,7 @@ impl Server {
         };
         let hello = json!({"protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "rma", "version": env!("CARGO_PKG_VERSION")}});
-        server.call("initialize", hello, START_TIME)?;
+        server.call("initialize", hello, START_TIME, &Cancel::default())?;
         server.write(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(server)
     }
@@ -217,25 +294,53 @@ impl Server {
         writeln!(stdin, "{message}").map_err(|e| format!("Context Mode stopped: {e}"))
     }
 
-    fn call(&self, method: &str, params: Value, limit: Duration) -> Result<Value, String> {
+    /// Tell the server to stop working on a request.
+    fn drop_call(&self, id: u64) {
+        let _ = self.write(
+            &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+            "params": {"requestId": id}}),
+        );
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        params: Value,
+        limit: Duration,
+        cancel: &Cancel,
+    ) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (asked, answer) = channel();
         let stopped = || "Context Mode stopped; call the tool again".to_string();
-        match self.waiting.lock().unwrap().as_mut() {
-            Some(waiting) => waiting.insert(id, asked),
-            None => return Err(stopped()),
-        };
+        {
+            let mut stop = cancel.0.lock().unwrap();
+            if stop.stopped {
+                return Err(CANCELLED.into());
+            }
+            match self.waiting.lock().unwrap().as_mut() {
+                Some(waiting) => waiting.insert(id, asked),
+                None => return Err(stopped()),
+            };
+            stop.asked = Some((self.waiting.clone(), id));
+        }
         self.write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
         let mut reply = answer.recv_timeout(limit).map_err(|e| {
             if let Some(waiting) = self.waiting.lock().unwrap().as_mut() {
                 waiting.remove(&id);
             }
             match e {
-                std::sync::mpsc::RecvTimeoutError::Timeout => "Context Mode took too long".into(),
-                std::sync::mpsc::RecvTimeoutError::Disconnected => stopped(),
+                RecvTimeoutError::Timeout => {
+                    self.drop_call(id);
+                    "Context Mode took too long".into()
+                }
+                RecvTimeoutError::Disconnected => stopped(),
             }
         })?;
         self.touch();
+        if reply.is_null() {
+            self.drop_call(id);
+            return Err(CANCELLED.into());
+        }
         match reply.get("error") {
             Some(error) => Err(error["message"]
                 .as_str()
@@ -267,5 +372,91 @@ impl Drop for Server {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An engine whose hook runs the `code` it is asked about, and whose server
+    /// answers every tool but `never` and starts for no project called `slow`.
+    fn engine(name: &str) -> (Arc<Engine>, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("ctx-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let hook = "let text = ''; for await (const t of process.stdin) text += t;
+            eval(JSON.parse(text).tool_input.code);";
+        std::fs::write(folder.join("hook.mjs"), hook).unwrap();
+        let server = "import { createInterface } from 'node:readline';
+            import { appendFileSync } from 'node:fs';
+            const slow = process.env.CLAUDE_PROJECT_DIR.endsWith('slow');
+            for await (const line of createInterface({ input: process.stdin })) {
+              const { id, method, params } = JSON.parse(line);
+              if (method === 'notifications/cancelled')
+                appendFileSync('cancelled', params.requestId + ';');
+              else if (id && !slow && params.name !== 'never')
+                console.log(JSON.stringify({ jsonrpc: '2.0', id, result: {} }));
+            }";
+        std::fs::write(folder.join("server.mjs"), server).unwrap();
+        let node = Arc::new(Node::default());
+        node.clone().look(folder.join("data"));
+        let engine = Engine::new(folder.clone(), folder.join("data"), node);
+        (Arc::new(engine), folder)
+    }
+
+    fn run(engine: &Engine, workspace: &str, code: &str) -> Result<Value, String> {
+        let params = json!({"name": "ctx_execute", "arguments": {"code": code},
+            "chat": {"id": "c", "harness": "claude", "workspace": workspace}});
+        engine.tool(&params, START_TIME, &Cancel::default())
+    }
+
+    #[test]
+    fn a_check_that_fails_refuses_the_call() {
+        let (engine, folder) = engine("check");
+        assert!(run(&engine, "w", "").is_ok());
+        assert!(run(&engine, "w", "console.log('{}')").is_ok());
+        for code in ["process.exit(1)", "throw 1", "console.log('no JSON')"] {
+            let why = run(&engine, "w", code).unwrap_err();
+            assert!(why.contains("could not check"), "{code}: {why}");
+        }
+        let node = engine.node.wait(START_TIME).unwrap();
+        let endless = json!({"tool_input": {"code": "setInterval(() => {}, 1000)"}});
+        let late = engine.run_hook(&node, &endless, Duration::from_millis(500));
+        assert!(late.is_err());
+        drop(engine);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn the_server_is_told_when_a_call_runs_out_of_time() {
+        let (engine, folder) = engine("late");
+        let node = engine.node.wait(START_TIME).unwrap();
+        let server = engine.server(&node, &("w".into(), false)).unwrap();
+        let limit = Duration::from_millis(300);
+        let call = json!({"name": "never"});
+        let late = server.call("tools/call", call, limit, &Cancel::default());
+        assert_eq!(late.unwrap_err(), "Context Mode took too long");
+        let started = Instant::now();
+        // The first request was `initialize`.
+        while std::fs::read_to_string(folder.join("data/cancelled")).unwrap_or_default() != "2;" {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop((server, engine));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_project_does_not_wait_for_another_ones_server() {
+        let (engine, folder) = engine("slots");
+        assert!(run(&engine, "w", "").is_ok());
+        let node = engine.node.wait(START_TIME).unwrap();
+        let slow = engine.clone();
+        std::thread::spawn(move || slow.server(&node, &("slow".into(), false)).is_ok());
+        std::thread::sleep(Duration::from_millis(500));
+        let started = Instant::now();
+        assert!(run(&engine, "w", "").is_ok());
+        assert!(started.elapsed() < START_TIME / 2);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }
