@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 /**
  * Validates .claude-plugin/marketplace.json against every plugin folder's
- * openremote.json (and optional .claude-plugin/plugin.json).
+ * openremote.json (and optional .claude-plugin/plugin.json), and what each
+ * plugin ships against git (release-checks.mjs).
  *
  * Zero dependencies; runs in CI and locally via `node scripts/check-catalog.mjs`.
+ * CATALOG_BASE names the commit versions are compared against (default:
+ * origin/master). `--root <dir>` checks another repository (the tests).
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkReleases } from "./release-checks.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const rootArg = process.argv.indexOf("--root");
+const ROOT =
+  rootArg > 0 ? resolve(process.argv[rootArg + 1]) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CATALOG_PATH = join(ROOT, ".claude-plugin", "marketplace.json");
 const KNOWN_POWERS = new Set([
   "run_programs",
@@ -23,6 +29,7 @@ const KNOWN_RUNTIMES = new Set(["process", "js", "wasm", "content"]);
 
 const errors = [];
 const fail = (msg) => errors.push(msg);
+const plugins = [];
 
 function readJson(filePath, label) {
   if (!existsSync(filePath)) {
@@ -111,6 +118,7 @@ if (catalog) {
 
       const manifest = readJson(join(sourceDir, "openremote.json"), `${entry.name}/openremote.json`);
       if (!manifest) continue;
+      plugins.push({ entry, manifest, folder: relative(ROOT, sourceDir).replaceAll("\\", "/") });
 
       if (manifest.name !== entry.name) {
         fail(`${label}: name "${entry.name}" !== openremote.json name "${manifest.name}"`);
@@ -175,6 +183,8 @@ if (catalog) {
     }
   }
 }
+
+checkReleases(ROOT, plugins, process.env.CATALOG_BASE, fail, (msg) => console.log(msg));
 
 if (errors.length > 0) {
   console.error(`Catalog check FAILED (${errors.length} issue${errors.length === 1 ? "" : "s"}):`);
