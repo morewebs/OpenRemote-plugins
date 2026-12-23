@@ -19,11 +19,26 @@ const UNSHIPPED_FILES = /(^|\/)(LICENSE|build\.sh|\.gitignore)$|\.md$/;
 const SHARED_HOMES = new Set(["linuxbrew", "Public", "Shared", "Default"]);
 const HOME_PATH = /(?:[\\/]+Users[\\/]+|\/home\/)([A-Za-z0-9_][A-Za-z0-9._-]*)/g;
 
+// Windows also stores paths as UTF-16, at either alignment.
+function texts(bytes) {
+  return [bytes.toString("latin1"), bytes.toString("utf16le"), bytes.subarray(1).toString("utf16le")];
+}
+
+function homePaths(text) {
+  return [...text.matchAll(HOME_PATH)].filter((m) => !SHARED_HOMES.has(m[1]));
+}
+
 /** True when the bytes name a folder of the computer that built them. */
 export function namesBuildMachine(bytes) {
-  // Windows also stores paths as UTF-16, at either alignment.
-  const texts = [bytes.toString("latin1"), bytes.toString("utf16le"), bytes.subarray(1).toString("utf16le")];
-  return texts.some((text) => [...text.matchAll(HOME_PATH)].some((m) => !SHARED_HOMES.has(m[1])));
+  return texts(bytes).some((text) => homePaths(text).length > 0);
+}
+
+/** The first few places that do, with the text around them. */
+function leaks(bytes) {
+  const found = texts(bytes).flatMap((text) =>
+    homePaths(text).map((m) => JSON.stringify(text.slice(Math.max(0, m.index - 24), m.index + 72))),
+  );
+  return [...new Set(found)].slice(0, 5);
 }
 
 function git(root, ...args) {
@@ -218,6 +233,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     process.exit(2);
   }
   const leaking = paths.filter((path) => namesBuildMachine(readFileSync(path)));
-  for (const path of leaking) console.error(`${path}: contains a build-machine path (a user's home folder)`);
+  for (const path of leaking) {
+    console.error(`${path}: contains a build-machine path (a user's home folder)`);
+    for (const place of leaks(readFileSync(path))) console.error(`  ${place}`);
+  }
   process.exit(leaking.length > 0 ? 1 : 0);
 }
