@@ -56,7 +56,7 @@ bin/windows-x64/freebuff-driver.exe --probe
 ```
 
 That one line is what the harness row is built from. `available: false` comes
-with a plain `reason` such as `Freebuff CLI not found at ...`, and the row says
+with a plain `reason` such as `Freebuff is not installed on this computer. ...`, and the row says
 so instead of pretending to be ready.
 
 ## What works
