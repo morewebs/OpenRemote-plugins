@@ -21,7 +21,7 @@ jobs:
         with:
           # The version check compares with an earlier commit.
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - run: node --test scripts/*.test.mjs
@@ -54,7 +54,7 @@ jobs:
           workspaces: ${{ matrix.crate }}
       # Context Mode itself runs on Node, and its tests run the real thing.
       - if: matrix.crate == 'context-mode/program'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "24"
       - run: cargo fmt --check
