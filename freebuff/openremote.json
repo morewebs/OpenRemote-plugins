@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "freebuff",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "The Freebuff coding agent. Windows only; sign in once with freebuff login in a terminal.",
   "runtime": "process",
   "powers": ["run_programs", "network"],

@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "worktrunk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Git worktrees for your agents, through Worktrunk (wt): list, create, switch, merge and remove worktrees, start a chat in a new one, and keep Worktrunk installed and up to date.",
   "runtime": "process",
   "entry": {

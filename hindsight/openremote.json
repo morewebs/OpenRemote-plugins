@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "hindsight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Memory across chats through Hindsight: agents recall what was said about a project in earlier chats, and each conversation is saved to the project's memory bank.",
   "runtime": "process",
   "entry": {

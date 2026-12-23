@@ -13,7 +13,7 @@
       "name": "freebuff",
       "displayName": "Freebuff",
       "description": "Use the Freebuff coding agent in RMA. Windows only. Needs Freebuff installed (npm install -g freebuff) and signed in (freebuff login). Freebuff runs its tools without asking first.",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "author": {
         "name": "moreweb",
         "url": "https://moreweb.space"
@@ -71,7 +71,7 @@
       "name": "worktrunk",
       "displayName": "Worktrunk",
       "description": "Git worktrees for your agents, through Worktrunk (wt): agents list, create, switch, merge and remove worktrees and hand work to a new chat in its own worktree; a Worktrees view and composer button; Worktrunk installed and kept up to date from the view.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "author": {
         "name": "moreweb",
         "url": "https://moreweb.space"

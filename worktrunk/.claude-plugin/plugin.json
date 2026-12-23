@@ -1,6 +1,6 @@
 {
   "name": "worktrunk",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Git worktrees for your agents through Worktrunk (wt): list, create, switch, merge and remove worktrees, and start a chat in a new one.",
   "author": {
     "name": "moreweb",

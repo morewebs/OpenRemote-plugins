@@ -1,6 +1,6 @@
 {
   "name": "hindsight",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Memory across chats through Hindsight: recall before each message, save after each turn, and recall, reflect and remember tools.",
   "author": {
     "name": "moreweb",
