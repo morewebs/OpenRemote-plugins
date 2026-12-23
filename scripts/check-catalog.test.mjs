@@ -197,6 +197,8 @@ test("a binary naming a build machine's folders fails", () => {
 test("well-known shared folders are not build-machine paths", () => {
   const r = good();
   r.write("demo/bin/windows-x64/demo.exe", "/home/linuxbrew/.linuxbrew/bin C:\\Users\\Public\\x /Users/Shared/x");
+  // The compiler copies short constants in pieces, so "/home/li" can stand alone.
+  r.write("demo/bin/linux-x64/demo", "H/home/liI\u0007H]");
   bump(r, "1.1.0");
   r.commit();
   passes(r.check(r.base));

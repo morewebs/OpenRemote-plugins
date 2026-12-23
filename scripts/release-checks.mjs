@@ -17,7 +17,10 @@ const UNSHIPPED_FILES = /(^|\/)(LICENSE|build\.sh|\.gitignore)$|\.md$/;
 
 // Folders with these names are the same on every computer.
 const SHARED_HOMES = new Set(["linuxbrew", "Public", "Shared", "Default"]);
-const HOME_PATH = /(?:[\\/]+Users[\\/]+|\/home\/)([A-Za-z0-9_][A-Za-z0-9._-]*)/g;
+// A leaked path is of a file, so something follows the folder. Without that, a
+// constant the compiler cut into 8-byte pieces ("/home/li" + "nuxbrew/") reads
+// as somebody's home.
+const HOME_PATH = /(?:[\\/]+Users[\\/]+|\/home\/)([A-Za-z0-9_][^\\/\x00-\x1f"<>|:*?]*)(?=[\\/])/g;
 
 // Windows also stores paths as UTF-16, at either alignment.
 function texts(bytes) {
