@@ -9,6 +9,7 @@ the harness is gone.
 
 ```
 openremote.json                     the plugin manifest, with the harness block
+icon.svg                            the Freebuff mark RMA shows
 bin/windows-x64/freebuff-driver.exe the driver, built from driver/
 driver/                             Rust crate: freebuff-driver
 models.json                         the catalog this machine captured (run time)
@@ -22,9 +23,10 @@ from.
 
 ## Requirements
 
-* Windows 10 or newer, x64. The only shipped binary is Windows; the manifest
-  names `bin/freebuff-driver` as the fallback for other platforms, and that
-  build does not exist yet.
+* Windows 10 or newer, x64. This plugin is Windows only: the driver has been
+  verified against the Freebuff CLI there and nowhere else, so no Linux or
+  macOS build is shipped. The manifest names `bin/freebuff-driver` as the
+  fallback for other platforms, and that build does not exist.
 * Freebuff CLI **0.2.35 or newer**, installed at
   `%USERPROFILE%\.config\manicode\freebuff.exe`.
 * A Freebuff sign-in. Run `freebuff login` once in a real terminal. This plugin
@@ -190,13 +192,13 @@ not follow the driver's last switch.
 ## Build
 
 ```sh
-cd driver
-cargo build --release
-# the binary is at target/release/freebuff-driver.exe
-cp target/release/freebuff-driver.exe ../bin/windows-x64/freebuff-driver.exe
+sh build.sh   # from Git Bash, with the driver's source committed
 # read the model picker once, writing models.json beside the driver
-../bin/windows-x64/freebuff-driver.exe --catalog
+bin/windows-x64/freebuff-driver.exe --catalog
 ```
+
+The committed binary comes from the repository's Binaries workflow, which runs
+the same script; see the root `AGENTS.md`.
 
 Gates, all green for the committed tree:
 
@@ -242,6 +244,5 @@ the chat simply did not show it for that turn.
 
 ## License
 
-Not set yet: the repository ships no license file, and that is a decision for
-its owner. RMA itself is Apache-2.0. Harness names and marks belong to
-their owners; this plugin is not affiliated with Freebuff.
+MIT, see [LICENSE](LICENSE). Harness names and marks belong to their owners;
+this plugin is not affiliated with Freebuff.

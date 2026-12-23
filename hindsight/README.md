@@ -60,5 +60,10 @@ Fact extraction and `reflect` need a language model on the server; with
 
 ## Building
 
-`sh build.sh`. The Windows build in `bin/windows-x64/` is committed so the
-catalog installs without one.
+The Windows, Linux and macOS programs are committed under `bin/`, so the
+catalog installs without a build. To build from source, run `sh build.sh`
+(see `../scripts/build.sh` for what each system needs).
+
+## License
+
+AGPL-3.0-only, see [LICENSE](LICENSE).

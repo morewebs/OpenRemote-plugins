@@ -15,19 +15,16 @@ It follows Worktrunk's releases on its own: what each version can do is
 read from that version's `--help`, unknown output passes through, and any
 new command is reachable with `help` and `run`.
 
-## Build and install
+## Install
 
-```sh
-./build.sh
-```
+Plugins > Discover > Worktrunk. The Windows, Linux and macOS programs are
+committed under `bin/`, so nothing needs building. Worktrunk itself is
+optional at install: the view installs it if it's missing. Needs an RMA with
+process plugin pages (`openremote.program.request`) for the view and the
+button; the tools work without them.
 
-On Windows the built program is already here (`bin/windows-x64/`), so
-RMA installs it straight from this catalog: Plugins > Discover >
-Worktrunk. On macOS and Linux, run `./build.sh` first, then Plugins >
-install from a folder. Worktrunk itself is optional at install: the view
-installs it if it's missing. Needs an RMA with process plugin pages
-(`openremote.program.request`) for the view and the button; the tools work
-without them.
+To build from source, run `sh build.sh` (see `../scripts/build.sh` for what
+each system needs), then Plugins > install from a folder.
 
 ## Test
 
@@ -38,3 +35,7 @@ WORKTRUNK_TEST_BIN=/path/to/wt cargo test   # also against a real Worktrunk
 
 The design, the security rules it keeps and every setting are in
 [DESIGN.md](DESIGN.md).
+
+## License
+
+AGPL-3.0-only, see [LICENSE](LICENSE).

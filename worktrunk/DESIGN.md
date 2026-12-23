@@ -140,8 +140,9 @@ program found is then run by its absolute path.
 ## Building and installing
 
 `build.sh` builds the program (Rust, its own workspace; two small crates)
-into `bin/worktrunk-plugin`, or `bin/windows-x64/worktrunk-plugin.exe` on
-Windows, which is committed so the catalog installs on Windows as it is.
+into `bin/windows-x64/`, `bin/linux-x64/` or `bin/macos/`. All three are
+committed, built by the repository's Binaries workflow, so the catalog
+installs the folder as it is.
 The program's tests (`cargo test` in `program/`) run the program over
 stdio against a fake `wt` that records every command line; set
 `WORKTRUNK_TEST_BIN` to a real Worktrunk to also run it for real. The
