@@ -139,8 +139,8 @@
     {
       "name": "hindsight",
       "displayName": "Hindsight",
-      "description": "Memory across chats: agents recall what was said about a project before, and each conversation is saved. Needs a Hindsight server you run, or Hindsight Cloud.",
-      "version": "0.1.2",
+      "description": "Memory across chats: agents recall what was said about a project before, and each conversation is saved. Runs its own memory server on this computer, or uses one you have, or Hindsight Cloud.",
+      "version": "0.2.0",
       "author": {
         "name": "moreweb",
         "url": "https://moreweb.space"
@@ -158,7 +158,7 @@
       "metadata": {
         "openremote": {
           "runtime": "process",
-          "min_version": "0.6.21",
+          "min_version": "0.6.22",
           "powers": [
             "run_programs",
             "read_chats",
@@ -166,7 +166,10 @@
             "network"
           ],
           "requires": [
-            "turn_hooks"
+            "turn_hooks",
+            "chat_deleted",
+            "turn_kinds",
+            "plugin_setup"
           ]
         }
       }

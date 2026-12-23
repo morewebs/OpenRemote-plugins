@@ -1,0 +1,36 @@
+name: Hindsight server
+
+# Installs the real memory server the way the plugin does, on every system it
+# supports, and has it remember something. It downloads about 1.5 GB each time.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["release/**"]
+    paths: ["hindsight/program/**", ".github/workflows/hindsight-server.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  real:
+    name: Real server (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: hindsight/program
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hindsight/program
+      - run: cargo test --test real_server -- --ignored --nocapture

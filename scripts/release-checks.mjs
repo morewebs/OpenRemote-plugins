@@ -7,7 +7,17 @@ import { pathToFileURL } from "node:url";
 import { join, posix, resolve } from "node:path";
 
 /** The words a host knows in "requires". */
-export const KNOWN_REQUIRES = new Set(["turn_hooks", "tool_hooks", "harness_icon"]);
+export const KNOWN_REQUIRES = new Set([
+  "turn_hooks",
+  "tool_hooks",
+  "harness_icon",
+  "chat_deleted",
+  "turn_kinds",
+  "plugin_setup",
+  "wasm_hooks",
+  "js_hooks",
+  "network_hosts",
+]);
 
 const PLATFORMS = ["windows-x64", "linux-x64", "macos"];
 

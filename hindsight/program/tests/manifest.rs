@@ -21,14 +21,29 @@ fn it_declares_its_hooks_tools_and_powers() {
         json!(["run_programs", "read_chats", "agent_tools", "network"])
     );
     assert_eq!(m["runtime"], "process");
-    assert_eq!(m["requires"], json!(["turn_hooks"]));
+    assert_eq!(
+        m["requires"],
+        json!(["turn_hooks", "chat_deleted", "turn_kinds", "plugin_setup"])
+    );
     assert_eq!(m["entry"]["command"], "bin/hindsight-plugin");
     assert_eq!(
         m["entry"]["linux"]["command"],
         "bin/linux-x64/hindsight-plugin"
     );
     assert_eq!(m["entry"]["macos"]["command"], "bin/macos/hindsight-plugin");
-    assert_eq!(m["contributes"]["hooks"], json!(["turn_start", "turn_end"]));
+    assert_eq!(
+        m["contributes"]["hooks"],
+        json!([
+            "turn_start",
+            "turn_end",
+            "turn_command",
+            "turn_steer",
+            "turn_answer",
+            "chat_deleted",
+            "chat_rewound"
+        ])
+    );
+    assert_eq!(m["contributes"]["start"], "boot");
     let tools = m["contributes"]["tools"].as_array().unwrap();
     let named: Vec<(&str, bool)> = tools
         .iter()
@@ -43,9 +58,30 @@ fn it_declares_its_hooks_tools_and_powers() {
         .unwrap()
         .iter()
         .filter(|s| s["type"] == "secret")
+        .map(|s| &s["key"])
         .collect();
-    assert_eq!(secrets.len(), 1);
-    assert_eq!(secrets[0]["key"], "api_key");
+    assert_eq!(secrets, ["api_key", "model_key"]);
+}
+
+#[test]
+fn the_user_chooses_the_server_and_what_is_dangerous_asks_first() {
+    let m = read("openremote.json");
+    let settings = m["contributes"]["settings"].as_array().unwrap();
+    let server = settings.iter().find(|s| s["key"] == "server").unwrap();
+    // With a default, a large server could be installed for somebody who
+    // never chose one.
+    assert!(server.get("default").is_none());
+    let address = settings.iter().find(|s| s["key"] == "server_url").unwrap();
+    assert!(address.get("default").is_none());
+    let actions = m["contributes"]["actions"].as_array().unwrap();
+    assert!(actions.len() <= 8);
+    for action in actions {
+        assert_eq!(action["show_when"]["key"], "server");
+        let id = action["id"].as_str().unwrap();
+        let asks = ["install", "repair", "delete_memory"].contains(&id);
+        assert_eq!(action["confirm"].is_string(), asks, "{id}");
+        assert_eq!(action["danger"] == json!(true), id == "delete_memory");
+    }
 }
 
 #[test]

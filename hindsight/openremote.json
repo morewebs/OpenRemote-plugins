@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "hindsight",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Memory across chats through Hindsight: agents recall what was said about a project in earlier chats, and each conversation is saved to the project's memory bank.",
   "runtime": "process",
   "entry": {
@@ -11,10 +11,52 @@
     "linux": { "command": "bin/linux-x64/hindsight-plugin" }
   },
   "powers": ["run_programs", "read_chats", "agent_tools", "network"],
-  "min_version": "0.6.21",
-  "requires": ["turn_hooks"],
+  "min_version": "0.6.22",
+  "requires": ["turn_hooks", "chat_deleted", "turn_kinds", "plugin_setup"],
+  "terminal_chats": true,
   "contributes": {
-    "hooks": ["turn_start", "turn_end"],
+    "hooks": ["turn_start", "turn_end", "turn_command", "turn_steer", "turn_answer", "chat_deleted", "chat_rewound"],
+    "start": "boot",
+    "actions": [
+      {
+        "id": "install",
+        "label": "Install",
+        "help": "Installs the memory server on this computer, or its newer version.",
+        "confirm": "This downloads the Hindsight server, its own Python and two search models, about 2 GB on disk in RMA's folder. The database's programs also go into .pg0 in your home folder.",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "id": "cancel",
+        "label": "Cancel the installation",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "id": "test_model",
+        "label": "Test the language model",
+        "help": "Sends it one short question, which uses a little of your plan or credit.",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "id": "restart",
+        "label": "Restart the server",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "id": "repair",
+        "label": "Repair the server",
+        "help": "Downloads and installs it again. Your memory stays.",
+        "confirm": "The server is stopped, removed and installed again. Your memory stays.",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "id": "delete_memory",
+        "label": "Delete all memory",
+        "help": "Deletes everything remembered on this computer, for every project.",
+        "confirm": "Everything the server on this computer remembers is deleted, for every project and every install of this plugin. This cannot be undone.",
+        "danger": true,
+        "show_when": { "key": "server", "in": ["local"] }
+      }
+    ],
     "tools": [
       {
         "name": "recall",
@@ -57,17 +99,77 @@
     ],
     "settings": [
       {
+        "key": "server",
+        "type": "enum",
+        "label": "Where memory is kept",
+        "help": "This computer: the plugin installs and runs a Hindsight server, once you press Install. A server you run: give its address. Hindsight Cloud: give your API key.",
+        "options": [
+          { "value": "local", "label": "This computer" },
+          { "value": "existing", "label": "A server you run" },
+          { "value": "cloud", "label": "Hindsight Cloud" }
+        ]
+      },
+      {
         "key": "server_url",
         "type": "string",
-        "label": "Hindsight server",
-        "help": "Memory works only once this points at a Hindsight server you already run, or at Hindsight Cloud (https://api.hindsight.ai, with its API key). Use https for a server on another computer. This plugin does not install or start one.",
-        "default": "http://localhost:8888"
+        "label": "Server address",
+        "help": "Such as http://localhost:8888, which is used when this is empty. Use https for a server on another computer.",
+        "show_when": { "key": "server", "in": ["existing"] }
       },
       {
         "key": "api_key",
         "type": "secret",
         "label": "API key",
-        "help": "Sent only to the server above. Leave empty if your server asks for none."
+        "help": "Sent only to the server chosen above. Leave empty if your server asks for none.",
+        "show_when": { "key": "server", "in": ["existing", "cloud"] }
+      },
+      {
+        "key": "model",
+        "type": "enum",
+        "label": "Language model",
+        "help": "Draws facts out of what is saved, and answers reflect. With a model, every saved turn is sent to it and uses your plan or credit. Claude Code and Codex use the sign-in you already have; Codex's may be renewed in its own file.",
+        "options": [
+          { "value": "none", "label": "None: keep the text as it is" },
+          { "value": "claude-code", "label": "Claude Code sign-in" },
+          { "value": "openai-codex", "label": "Codex sign-in (ChatGPT plan)" },
+          { "value": "ollama", "label": "Ollama on this computer" },
+          { "value": "lmstudio", "label": "LM Studio on this computer" },
+          { "value": "openai", "label": "OpenAI API key" },
+          { "value": "anthropic", "label": "Anthropic API key" },
+          { "value": "gemini", "label": "Gemini API key" },
+          { "value": "openrouter", "label": "OpenRouter API key" }
+        ],
+        "default": "none",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "key": "model_key",
+        "type": "secret",
+        "label": "Model API key",
+        "help": "Only for the models above that are used with an API key.",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "key": "model_name",
+        "type": "string",
+        "label": "Model name",
+        "help": "Leave empty for Hindsight's usual one. Ollama and LM Studio need the name of a model you have there.",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "key": "model_url",
+        "type": "string",
+        "label": "Model address",
+        "help": "Only for Ollama, LM Studio or a service that works like OpenAI, when it is not at its usual address.",
+        "show_when": { "key": "server", "in": ["local"] }
+      },
+      {
+        "key": "keep_running",
+        "type": "boolean",
+        "label": "Keep the server running when RMA closes",
+        "help": "Otherwise it stops with RMA and starts with it.",
+        "default": false,
+        "show_when": { "key": "server", "in": ["local"] }
       },
       {
         "key": "bank",
@@ -88,6 +190,13 @@
         "type": "boolean",
         "label": "Save conversations automatically",
         "help": "After each turn, save your message and the reply to the project's memory bank.",
+        "default": true
+      },
+      {
+        "key": "delete_with_chat",
+        "type": "boolean",
+        "label": "Delete memory with the chat",
+        "help": "When you delete a chat, what was saved from it is deleted from memory too. Notes an agent saved on purpose stay.",
         "default": true
       }
     ]

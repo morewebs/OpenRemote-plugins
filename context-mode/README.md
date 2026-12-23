@@ -22,10 +22,10 @@ It needs an RMA with plugin tool hooks. An older RMA refuses it at review.
 - Agents get seven tools: `ctx_execute`, `ctx_batch`, `ctx_index`,
   `ctx_search`, `ctx_resume`, `ctx_stats` and `ctx_purge`.
 
-It works in Claude Code, Codex, OpenCode, Pi (0.99 or later) and Grok. A chat
-that is already open has it from your next message. Not covered: Antigravity,
-Codex on a ChatGPT plan, chats at the Direct integration level, and chats in an
-App's own terminal.
+It works in Claude Code, Codex, OpenCode, Pi (0.99 or later), Grok and
+Antigravity (1.6.3 or later, with an RMA that runs its tool hooks). A chat that
+is already open has it from your next message. Not covered: Codex on a ChatGPT
+plan, chats at the Direct integration level, and chats in an App's own terminal.
 
 Two Apps get less of it, because their agents call tools from scripts whose
 results cannot be changed:
@@ -36,10 +36,11 @@ results cannot be changed:
 The `ctx_` tools, the reminders after a compaction and the refusal of very large
 reads work there too.
 
-In Grok, which cannot ask you before a tool runs, `ctx_execute`, `ctx_batch`,
-`ctx_index` and `ctx_purge` work only in the auto and bypass permission modes.
-Shortened output, `ctx_search` and the reminders work in every mode. An agent
-gets none of it if your own default Grok agent is one that RMA cannot add to.
+Grok before 1.0.77 cannot ask you before a tool runs, so there `ctx_execute`,
+`ctx_batch`, `ctx_index` and `ctx_purge` work only in the auto and bypass
+permission modes. Shortened output, `ctx_search` and the reminders work in every
+mode. An agent in those versions gets none of it if your own default Grok agent
+is one that RMA cannot add to. Later versions have neither limit.
 
 If anything goes wrong with it, the chat goes on as if the plugin were off.
 
