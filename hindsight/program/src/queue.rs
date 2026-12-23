@@ -270,6 +270,26 @@ impl Queue {
         self.changed.notify_all();
     }
 
+    /// What is queued for this server never goes to another one, even when it
+    /// has not taken anything yet: the user keeps it on this computer.
+    pub fn keep_for(&self, server: &str) {
+        self.lock().accept(server);
+    }
+
+    /// Whether this server ever took a save.
+    pub fn knows(&self, server: &str) -> bool {
+        self.lock().accepted.contains(server)
+    }
+
+    /// Everything a server remembered was deleted, so what is kept here of it
+    /// goes as well.
+    pub fn forget_server(&self, server: &str) -> io::Result<()> {
+        let mut state = self.lock();
+        let there = state.seqs(|_, job| job.place.server == server);
+        state.remove_all(there);
+        state.chats.forget_server(server)
+    }
+
     /// The server answered something else, so it is there.
     pub fn reached(&self) {
         if self.lock().everything.take().is_some() {

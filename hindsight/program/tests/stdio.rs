@@ -1,14 +1,16 @@
 //! The built program, spoken to the way RMA does it (JSON-RPC lines over
 //! stdio), against a fake Hindsight server that writes down every request.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::Plugin;
 use serde_json::{json, Value};
 
 const KEY: &str = "hsk-test-key";
@@ -76,8 +78,11 @@ impl Fake {
                         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
                     };
                     let reply = answer(&request);
-                    // Looking after a save comes at its own time, between others.
-                    if !request.line.starts_with("GET ") || !request.line.contains("/operations/") {
+                    // Looking after a save, or at how the server is, comes at its
+                    // own time, between others.
+                    let look = ["/operations/", "/banks?limit=1 ", "/version ", "/health "];
+                    let look = look.iter().any(|path| request.line.contains(path));
+                    if !request.line.starts_with("GET ") || !look {
                         let _ = tx.send(request);
                     }
                     std::thread::sleep(reply.delay);
@@ -104,115 +109,6 @@ impl Fake {
     fn silent(&self) {
         let got = self.requests.recv_timeout(Duration::from_millis(500));
         assert!(got.is_err(), "unexpected request: {got:?}");
-    }
-}
-
-struct Plugin {
-    child: Child,
-    stdin: ChildStdin,
-    lines: Receiver<Value>,
-    errors: Arc<Mutex<String>>,
-    next: u64,
-}
-
-impl Plugin {
-    fn start(settings: Value) -> Self {
-        Plugin::start_in(settings, None)
-    }
-
-    /// With a folder of its own, as RMA gives it.
-    fn start_in(settings: Value, data: Option<&Path>) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_hindsight-plugin"))
-            .env_remove("OPENREMOTE_PLUGIN_DATA")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let stderr = child.stderr.take().unwrap();
-        let (tx, lines) = channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                let _ = tx.send(serde_json::from_str(&line).expect("stdout is JSON only"));
-            }
-        });
-        let errors = Arc::new(Mutex::new(String::new()));
-        let log = errors.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                log.lock().unwrap().push_str(&(line + "\n"));
-            }
-        });
-        let mut plugin = Plugin {
-            child,
-            stdin,
-            lines,
-            errors,
-            next: 1,
-        };
-        let ready = plugin.call(
-            "initialize",
-            json!({"protocol": 1, "settings": settings, "platform": "test",
-                "plugin": {"data": data}}),
-        );
-        assert_eq!(
-            ready,
-            json!({"protocol": 1, "accepts": ["redelivery", "shutdown"]})
-        );
-        plugin
-    }
-
-    fn send(&mut self, message: Value) {
-        writeln!(self.stdin, "{message}").unwrap();
-    }
-
-    fn call(&mut self, method: &str, params: Value) -> Value {
-        self.reply(method, params)["result"].clone()
-    }
-
-    fn reply(&mut self, method: &str, params: Value) -> Value {
-        let id = self.next;
-        self.next += 1;
-        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        let reply = self
-            .lines
-            .recv_timeout(Duration::from_secs(20))
-            .expect("the plugin answers");
-        assert_eq!(reply["id"], json!(id), "{reply}");
-        reply
-    }
-
-    fn tool(&mut self, name: &str, arguments: Value, chat: &Value) -> (bool, String) {
-        let r = self.call(
-            "tools/call",
-            json!({"name": name, "arguments": arguments, "chat": chat}),
-        );
-        (
-            r["isError"].as_bool().unwrap(),
-            r["content"][0]["text"].as_str().unwrap().to_string(),
-        )
-    }
-
-    /// Stderr once it holds `wanted`.
-    fn logged(&self, wanted: &str) -> String {
-        let until = Instant::now() + Duration::from_secs(10);
-        loop {
-            let log = self.errors.lock().unwrap().clone();
-            if log.contains(wanted) {
-                return log;
-            }
-            assert!(Instant::now() < until, "no {wanted:?} in: {log}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
-
-impl Drop for Plugin {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

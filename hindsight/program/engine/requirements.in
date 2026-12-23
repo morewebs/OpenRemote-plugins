@@ -1,0 +1,9 @@
+# The Hindsight server the plugin installs. requirements.lock is made from this
+# file with the uv that fetch.rs pins, in this folder:
+#   uv pip compile requirements.in --universal --python-version 3.13 --generate-hashes --only-binary :all: -o requirements.lock
+# Then see that every system has wheels for it (macOS with
+# MACOSX_DEPLOYMENT_TARGET=14.0):
+#   uv pip install --dry-run --target x --python-version 3.13 --require-hashes --only-binary :all: --python-platform <system> -r requirements.lock
+hindsight-api-slim[embedded-db,local-onnx]==1.4.1
+# 1.14.0 has no wheel for Python 3.13 on macOS.
+fastavro<1.14

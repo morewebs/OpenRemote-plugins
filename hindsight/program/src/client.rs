@@ -85,6 +85,51 @@ impl Server {
         Uuid::new_v5(&Uuid::NAMESPACE_URL, url.as_bytes()).to_string()
     }
 
+    /// Whether the server takes our key, or lets us in without one.
+    pub fn check(&self, wait: Duration) -> Result<(), Failure> {
+        let answer = match self.send(Method::Get, "v1/default/banks?limit=1", wait) {
+            // A key for some banks only may not list them.
+            Err(failure) if failure.status == Some(403) => return Ok(()),
+            answer => answer?,
+        };
+        answer["banks"].as_array().map(drop).ok_or_else(|| Failure {
+            status: Some(200),
+            why: "what answers there is not a Hindsight server".into(),
+        })
+    }
+
+    pub fn is_healthy(&self, wait: Duration) -> bool {
+        let answer = self.send(Method::Get, "health", wait);
+        answer.is_ok_and(|a| a["status"] == "healthy")
+    }
+
+    /// Whether a Hindsight server answers there, asked without the key.
+    pub fn is_hindsight(&self, wait: Duration) -> bool {
+        let stranger = Server {
+            key: None,
+            ..self.clone()
+        };
+        let version = stranger.send(Method::Get, "version", wait);
+        version.is_ok_and(|v| v["api_version"].is_string()) && stranger.is_healthy(wait)
+    }
+
+    /// Has the server ask its language model something small.
+    pub fn test_model(&self, bank: &str, wait: Duration) -> Result<(), String> {
+        let answer = self.call(Method::Post(&json!({})), bank, "health/llm", wait)?;
+        let asked = answer["operations"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let failed = asked.iter().find(|o| o["ok"] != true);
+        match failed.map(|o| o["status"].as_str().unwrap_or("")) {
+            None if asked.is_empty() => Err("The server did not say.".into()),
+            None => Ok(()),
+            Some("auth_failed") => Err("The model did not accept the sign-in or the key.".into()),
+            Some("timeout") => Err("The model did not answer in time.".into()),
+            Some("not_configured") => Err("No language model is chosen.".into()),
+            Some(_) => Err("The model was not reached, or does not know the name you gave.".into()),
+        }
+    }
+
     /// Whether the address can be called at all.
     pub fn speaks_http(&self) -> bool {
         self.url.starts_with("http://") || self.url.starts_with("https://")
@@ -254,6 +299,11 @@ impl Server {
         path: &str,
         wait: Duration,
     ) -> Result<Value, Failure> {
+        let path = format!("v1/default/banks/{}/{path}", encode_segment(bank));
+        self.send(method, &path, wait)
+    }
+
+    fn send(&self, method: Method, path: &str, wait: Duration) -> Result<Value, Failure> {
         let base = self.url.trim_end_matches('/');
         if !self.speaks_http() {
             return Err(Failure {
@@ -277,7 +327,7 @@ impl Server {
             .proxy(None)
             .build()
             .into();
-        let url = format!("{base}/v1/default/banks/{}/{path}", encode_segment(bank));
+        let url = format!("{base}/{path}");
         let bearer = self.key.as_ref().map(|key| format!("Bearer {key}"));
         let sent = match method {
             Method::Post(body) => {

@@ -218,8 +218,8 @@ test("catalog requires must match the manifest and be known", () => {
     failsWith(r.check(r.base), pattern);
   }
   const r = good();
-  r.write(".claude-plugin/marketplace.json", catalog("1.1.0", ["turn_hooks", "harness_icon"]));
-  r.write("demo/openremote.json", { ...manifest(), version: "1.1.0", requires: ["harness_icon", "turn_hooks"] });
+  r.write(".claude-plugin/marketplace.json", catalog("1.1.0", ["turn_hooks", "chat_deleted", "turn_kinds", "plugin_setup", "harness_icon"]));
+  r.write("demo/openremote.json", { ...manifest(), version: "1.1.0", requires: ["harness_icon", "plugin_setup", "turn_kinds", "chat_deleted", "turn_hooks"] });
   passes(r.check(r.base));
 });
 

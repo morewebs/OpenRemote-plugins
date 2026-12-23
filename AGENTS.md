@@ -10,7 +10,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 
 - `.claude-plugin/marketplace.json` is the single index read by RMA's Discover view (`metadata.openremote` carries RMA-specific `runtime`, `powers`, and optional `icon`).
 - Every listed plugin's `name`, `version`, `runtime`, and `powers` in `marketplace.json` MUST match its folder's `openremote.json` verbatim (explicitly declare implied powers like `run_programs` and `agent_tools` in both files so catalog and manifest never drift).
-- `requires` (top level of `openremote.json`, `metadata.openremote.requires` in the catalog) lists what the plugin needs from the host; both MUST match. Known words: `turn_hooks`, `tool_hooks`, `harness_icon`. A host refuses a word it does not know, so a purely cosmetic feature such as a harness `icon` is not listed.
+- `requires` (top level of `openremote.json`, `metadata.openremote.requires` in the catalog) lists what the plugin needs from the host; both MUST match. Known words: `turn_hooks`, `tool_hooks`, `harness_icon`, `chat_deleted`, `turn_kinds`, `plugin_setup`, `wasm_hooks`, `js_hooks`, `network_hosts`. A host refuses a word it does not know, so a purely cosmetic feature such as a harness `icon` is not listed.
 - A plugin whose shipped files change MUST get a new version. Shipped is everything in its folder except `program/`, `driver/`, `spike/`, `*.md`, `LICENSE`, `build.sh` and `.gitignore`.
 - When a plugin also includes `<plugin>/.claude-plugin/plugin.json`, its `name`, `version`, and `homepage` MUST match `marketplace.json`.
 - Valid powers: `run_programs`, `read_chats`, `agent_tools`, `network`, `microphone`. Do not widen powers without updating tests and documenting why.

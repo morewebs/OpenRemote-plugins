@@ -153,6 +153,25 @@ impl Chats {
         }
     }
 
+    /// Drops what was saved on one server, whose memory is gone.
+    pub fn forget_server(&mut self, server: &str) -> io::Result<()> {
+        self.memory.clear();
+        let Some(Ok(listed)) = self.dir.as_ref().map(fs::read_dir) else {
+            return Ok(());
+        };
+        for file in listed.flatten() {
+            let record = fs::read(file.path()).ok();
+            let record = record.and_then(|r| serde_json::from_slice::<Record>(&r).ok());
+            let Some(mut record) = record else { continue };
+            if record.places.iter().any(|p| p.server == server) {
+                record.places.retain(|p| p.server != server);
+                record.turns.retain(|t| t.place.server != server);
+                self.save(&record)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Keeps the folder within its limits.
     pub fn tidy(&self) {
         self.tidy_to(MAX_CHATS, MAX_TEXT);
