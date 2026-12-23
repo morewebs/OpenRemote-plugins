@@ -81,6 +81,10 @@ for pair in "$cargo_home=/cargo" "$rustup_home=/rustup" "$plugin=/$folder" "$tar
 done
 CARGO_ENCODED_RUSTFLAGS=$flags
 export CARGO_ENCODED_RUSTFLAGS
+# A linker writes object file paths into the symbol table, which no remap
+# reaches (macOS does), so the symbols go.
+CARGO_PROFILE_RELEASE_STRIP=symbols
+export CARGO_PROFILE_RELEASE_STRIP
 # The C in some dependencies names its own files. CFLAGS is read as shell
 # words, so that a folder with a space in its name stays one argument.
 CC_SHELL_ESCAPED_FLAGS=1
