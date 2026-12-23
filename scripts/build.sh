@@ -81,31 +81,41 @@ for pair in "$cargo_home=/cargo" "$rustup_home=/rustup" "$plugin=/$folder" "$tar
 done
 CARGO_ENCODED_RUSTFLAGS=$flags
 export CARGO_ENCODED_RUSTFLAGS
-# The C in some dependencies names its own files.
+# The C in some dependencies names its own files. CFLAGS is read as shell
+# words, so that a folder with a space in its name stays one argument.
+CC_SHELL_ESCAPED_FLAGS=1
+export CC_SHELL_ESCAPED_FLAGS
+cflag() {
+  CFLAGS="${CFLAGS:-} '$(printf '%s' "$1" | sed "s/'/'\\\\''/g")'"
+}
 if [ -n "$windows" ]; then
+  # The registry folders are only there once the crates are downloaded.
+  cargo fetch --locked --manifest-path "$crate/Cargo.toml"
   # By either spelling of the path.
   for index in "$cargo_home"/registry/src/*; do
     [ -d "$index" ] || continue
-    CFLAGS="${CFLAGS:-} -d1trimfile:$(cygpath -w "$index")\\ -d1trimfile:$(cygpath -d "$index")\\"
+    cflag "-d1trimfile:$(cygpath -w "$index")\\"
+    cflag "-d1trimfile:$(cygpath -d "$index")\\"
   done
 else
-  CFLAGS="${CFLAGS:-} -ffile-prefix-map=$cargo_home=/cargo -ffile-prefix-map=$plugin=/$folder"
+  cflag "-ffile-prefix-map=$cargo_home=/cargo"
+  cflag "-ffile-prefix-map=$plugin=/$folder"
 fi
 export CFLAGS="${CFLAGS:-}"
 
-built=
+# The built programs, one per target, as this script's arguments.
+set --
 for triple in $targets; do
   cargo build --release --locked --manifest-path "$crate/Cargo.toml" --target "$triple"
-  built="$built $target/$triple/release/$name$exe"
+  set -- "$@" "$target/$triple/release/$name$exe"
 done
 
 out=bin/$platform
 mkdir -p "$out"
 if [ "$platform" = macos ]; then
-  # shellcheck disable=SC2086
-  lipo -create -output "$out/$name" $built
+  lipo -create -output "$out/$name" "$@"
 else
-  cp ${built# } "$out/$name$exe"
+  cp "$1" "$out/$name$exe"
 fi
 if [ "$platform" = linux-x64 ] && command -v readelf >/dev/null 2>&1; then
   if readelf -l "$out/$name" | grep -q INTERP; then die "$out/$name is not statically linked"; fi

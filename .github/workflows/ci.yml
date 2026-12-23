@@ -25,6 +25,10 @@ jobs:
         with:
           node-version: "22"
       - run: node --test scripts/check-catalog.test.mjs scripts/build.test.mjs
+      # After a force push the earlier commit is on no branch.
+      - run: git fetch --no-tags origin "$CATALOG_BASE" || true
+        env:
+          CATALOG_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       - run: node scripts/check-catalog.mjs
         env:
           CATALOG_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

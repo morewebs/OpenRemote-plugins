@@ -246,3 +246,54 @@ test("a non-Windows binary must be executable in the index", () => {
   r.git("commit", "-q", "-m", "x");
   failsWith(r.check(r.base), /demo\/bin\/linux-x64\/demo: mode 100644, must be 100755/);
 });
+
+test("a base that already has the new version does not excuse an unbumped branch", () => {
+  const r = good();
+  r.git("checkout", "-q", "-b", "other");
+  bump(r, "1.1.0");
+  const tip = r.commit();
+  r.git("checkout", "-q", "-b", "work", r.base);
+  r.write("demo/ui/view.html", "new");
+  r.commit();
+  failsWith(r.check(tip), /shipped files changed .* version is still 1\.0\.0/);
+  bump(r, "1.1.0");
+  r.commit();
+  failsWith(r.check(tip), /shipped files changed .* version is still 1\.1\.0/);
+  bump(r, "1.2.0");
+  r.commit();
+  passes(r.check(tip));
+});
+
+test("a given base that is gone, with origin/master at HEAD, is not a pass", () => {
+  const r = good();
+  r.write("demo/ui/view.html", "new");
+  r.git("update-ref", "refs/remotes/origin/master", r.commit());
+  failsWith(r.check("1".repeat(40)), /base commit 1{40} .* cannot check versions/);
+  const first = r.check("0".repeat(40));
+  passes(first);
+  assert.match(first.out, /version check skipped/);
+});
+
+function move(r, version) {
+  r.git("mv", "demo", "demo2");
+  const moved = catalog(version);
+  moved.plugins[0].source = "./demo2";
+  r.write(".claude-plugin/marketplace.json", moved);
+  r.write("demo2/openremote.json", { ...manifest(), version });
+}
+
+test("a renamed plugin folder is still version checked", () => {
+  const r = good();
+  move(r, "1.0.0");
+  r.write("demo2/ui/view.html", "new");
+  r.commit();
+  failsWith(r.check(r.base), /demo2: shipped files changed \(ui\/view\.html\) but the version is still 1\.0\.0/);
+});
+
+test("renaming a folder without changing what ships needs no new version", () => {
+  const r = good();
+  move(r, "1.0.0");
+  r.commit();
+  const result = r.check(r.base);
+  assert.doesNotMatch(result.out, /shipped files changed/);
+});

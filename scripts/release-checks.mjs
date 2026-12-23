@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 
 /** The words a host knows in "requires". */
 export const KNOWN_REQUIRES = new Set(["turn_hooks", "harness_icon"]);
@@ -39,13 +39,24 @@ function git(root, ...args) {
   }
 }
 
-/** The commit to compare versions against: `given`, else origin/master. */
-function baseCommit(root, given) {
-  for (const ref of [given, "origin/master"]) {
-    if (!ref || /^0+$/.test(ref)) continue;
-    const commit = git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
-    if (commit) return commit.trim();
+/**
+ * The commit to compare versions against: `given`, else origin/master. A
+ * fallback that is HEAD itself would compare a push with itself, so then a
+ * `given` that cannot be found is a failure and an all-zero one skips the check.
+ */
+function baseCommit(root, given, fail, note) {
+  const find = (ref) => git(root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)?.trim();
+  const zero = /^0+$/.test(given ?? "");
+  const found = given && !zero ? find(given) : undefined;
+  if (found) return found;
+  const fallback = find("origin/master");
+  if (!given) {
+    if (!fallback) note("version check skipped: no base commit (set CATALOG_BASE or fetch origin/master)");
+    return fallback;
   }
+  if (fallback && fallback !== find("HEAD")) return fallback;
+  if (zero) note("version check skipped: there is no earlier commit to compare with");
+  else fail(`base commit ${given} is not in this checkout: cannot check versions`);
   return null;
 }
 
@@ -57,20 +68,39 @@ function json(text) {
   }
 }
 
-function checkVersion(root, folder, version, base, fail) {
-  const before = json(git(root, "show", `${base}:${folder}/openremote.json`) ?? "");
-  if (!before || before.version !== version) return;
+/** A plugin's folder and version at a commit, found by its name in that catalog. */
+function released(root, commit, name, folder) {
+  const catalog = json(git(root, "show", `${commit}:.claude-plugin/marketplace.json`) ?? "");
+  const source = catalog?.plugins?.find?.((entry) => entry?.name === name)?.source;
+  const at = typeof source === "string" ? posix.normalize(source).replace(/\/$/, "") : folder;
+  const manifest = json(git(root, "show", `${commit}:${at}/openremote.json`) ?? "");
+  return manifest && { folder: at, version: manifest.version };
+}
+
+/** Paths under `folder` that differ from `old` at `since`; a plain move is no change. */
+function changedSince(root, since, old, folder) {
+  const paths = [];
+  const diff = git(root, "diff", "--name-status", "-M", since, "--", ...new Set([old, folder])) ?? "";
+  for (const line of diff.split("\n").filter(Boolean)) {
+    const [status, from, to] = line.split("\t");
+    if (status === "R100" && from.slice(old.length) === to.slice(folder.length)) continue;
+    paths.push(to ? to.slice(folder.length + 1) : from.slice((from.startsWith(`${folder}/`) ? folder : old).length + 1));
+  }
+  const untracked = git(root, "ls-files", "--others", "--exclude-standard", "--", folder) ?? "";
+  return paths.concat(untracked.split("\n").filter(Boolean).map((path) => path.slice(folder.length + 1)));
+}
+
+// The version must differ from the one at the base and the one where this work
+// left it: the base may have moved to a new version of its own since.
+function checkVersion(root, name, folder, version, base, fail) {
   const since = git(root, "merge-base", base, "HEAD")?.trim() || base;
+  const before = released(root, since, name, folder);
+  const taken = [released(root, base, name, folder), before].some((at) => at && at.version === version);
+  if (!taken) return;
   // Against the working tree, so uncommitted changes are seen before a commit.
-  const changed = [
-    git(root, "diff", "--name-only", "--no-renames", since, "--", folder),
-    git(root, "ls-files", "--others", "--exclude-standard", "--", folder),
-  ]
-    .join("\n")
-    .split("\n")
-    .filter(Boolean)
-    .map((path) => path.slice(folder.length + 1))
-    .filter((path) => !UNSHIPPED_DIRS.test(path) && !UNSHIPPED_FILES.test(path));
+  const changed = changedSince(root, since, before?.folder ?? folder, folder).filter(
+    (path) => !UNSHIPPED_DIRS.test(path) && !UNSHIPPED_FILES.test(path),
+  );
   if (changed.length > 0) {
     fail(
       `${folder}: shipped files changed (${changed.slice(0, 5).join(", ")}${changed.length > 5 ? ", ..." : ""}) but the version is still ${version}`,
@@ -172,10 +202,9 @@ function checkNamedFiles(folder, manifest, files, fail) {
  */
 export function checkReleases(root, plugins, givenBase, fail, note) {
   const files = trackedFiles(root);
-  const base = baseCommit(root, givenBase);
-  if (!base) note("version check skipped: no base commit (set CATALOG_BASE or fetch origin/master)");
+  const base = baseCommit(root, givenBase, fail, note);
   for (const { entry, manifest, folder } of plugins) {
-    if (base) checkVersion(root, folder, manifest.version, base, fail);
+    if (base) checkVersion(root, entry.name, folder, manifest.version, base, fail);
     checkRequires(entry, manifest, fail);
     checkBinaries(root, folder, files, fail);
     checkNamedFiles(folder, manifest, files, fail);

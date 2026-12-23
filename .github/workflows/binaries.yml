@@ -24,8 +24,11 @@ jobs:
         platform: [windows-x64, linux-x64, macos]
         include:
           # Freebuff's driver is only verified on Windows.
+          # An entry that adds a job gets nothing from the entries below it.
           - plugin: freebuff
             platform: windows-x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
           - platform: windows-x64
             os: windows-latest
             targets: x86_64-pc-windows-msvc
