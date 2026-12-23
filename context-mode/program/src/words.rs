@@ -2,17 +2,18 @@
 //! Mode is spoken to as Claude Code speaks to it, whichever App runs the chat:
 //! RMA has already made the Apps alike.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use crate::rules::Rules;
-use crate::shell;
+use crate::shell::{self, Files};
 
 /// What Context Mode calls its tools in Claude Code.
 const ITS_PREFIX: &str = "mcp__plugin_context-mode_context-mode__";
 /// Context Mode leaves an output of up to this many bytes as it is.
 const LEFT_ALONE: usize = 4096;
+/// A file up to this size is read whole. Cut, the agent would ask for the rest.
+const WHOLE_FILE: usize = 16384;
 
 /// How Context Mode's refusals begin when a rule in Claude Code's settings is
 /// behind them. Its others are advice on keeping large output out.
@@ -37,7 +38,7 @@ const INSTRUCTIONS: &str = "context-mode keeps large output out of the conversat
 
 When a step counts, sums, filters or finds something in over about 20 lines of data (logs, test or build output, big JSON or CSV, long files, web pages), use ctx_execute and print only the answer, not a raw Bash or Read result.
 
-A large tool result is indexed and cut to its best-matching parts; ctx_search finds the rest. A large file's Read is denied: read a line range, or ctx_execute with file set. Use normal tools for small output and edits.";
+A large tool result may be indexed and cut to its best-matching parts; ctx_search then finds the rest. A very large file's Read is denied: read a line range, or ctx_execute with file set. Use normal tools for small output and edits.";
 
 pub fn app(params: &Value) -> &str {
     params["chat"]["harness"].as_str().unwrap_or_default()
@@ -125,13 +126,19 @@ fn instructions(params: &Value) -> bool {
 /// Whether Context Mode may put other words in this output's place. An App's
 /// other tools give the agent instructions, not data: a skill, a tool's
 /// arguments, the agent's own list of steps. Those are never cut, and nor is
-/// an instruction file that is read like any other.
+/// an instruction file that is read like any other, or the part of a file the
+/// agent asked for.
 pub fn may_change(params: &Value) -> bool {
     let data = ["shell", "read", "search", "fetch", "mcp"];
+    let input = &params["tool"]["input"];
+    let read = params["tool"]["kind"] == "read";
+    let part = read && !(input["offset"].is_null() && input["limit"].is_null());
+    let left_alone = if read { WHOLE_FILE } else { LEFT_ALONE };
     data.contains(&params["tool"]["kind"].as_str().unwrap_or_default())
         && params["can_replace"] == json!(true)
         && params["is_error"] != json!(true)
-        && params["output"].as_str().map_or(0, str::len) > LEFT_ALONE
+        && params["output"].as_str().map_or(0, str::len) > left_alone
+        && !part
         && !instructions(params)
 }
 
@@ -202,8 +209,8 @@ pub fn check(params: &Value) -> Option<Value> {
     }))
 }
 
-/// The files a checked call's shell commands read.
-pub fn files_read(params: &Value) -> Vec<String> {
+/// The files a checked call names, and those its shell commands do.
+pub fn files(params: &Value, root: &Path) -> Files {
     let arguments = &params["arguments"];
     let shells = ["shell", "sh", "bash", "zsh", "dash", "ksh", "fish"];
     let commands: Vec<&str> = match params["name"].as_str() {
@@ -224,35 +231,18 @@ pub fn files_read(params: &Value) -> Vec<String> {
         }
         _ => Vec::new(),
     };
-    let mut files = Vec::new();
+    let mut files = Files::default();
+    for file in ["file", "path"]
+        .iter()
+        .filter_map(|f| arguments[f].as_str())
+    {
+        let file = root.join(file).to_string_lossy().into_owned();
+        files.read.push(file);
+    }
     for command in commands {
-        for file in shell::files_read(command, &project(params)) {
-            if !files.contains(&file) {
-                files.push(file);
-            }
-        }
+        shell::files(command, root, &mut files);
     }
     files
-}
-
-/// What the hook is asked to hold files against the user's `Read` rules. It
-/// applies ask rules to its own tools alone, and those name one file a call.
-pub fn read_checks(params: &Value, files: &[String], rules: &Rules) -> Vec<Value> {
-    let event = |tool: &str, input: Value| {
-        json!({"session_id": "", "cwd": project(params), "rma_claude": true,
-            "hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input})
-    };
-    let read = |rules: &[String]| rules.iter().any(|r| r.starts_with("Read("));
-    let mut checks = Vec::new();
-    if !files.is_empty() && read(&rules.deny) {
-        // With an offset, a large file is no reason to refuse.
-        checks.push(event("Read", json!({"filePaths": files, "offset": 1})));
-    }
-    if read(&rules.ask) {
-        let tool = format!("{ITS_PREFIX}ctx_index");
-        checks.extend(files.iter().map(|f| event(&tool, json!({"path": f}))));
-    }
-    checks
 }
 
 /// Why a checked call may not run, or None when it may.
@@ -271,10 +261,29 @@ pub fn refusal(params: &Value, said: &Value) -> Option<String> {
     }
 }
 
+fn rule_refusal(why: &str) -> bool {
+    RULE_REFUSALS.iter().any(|r| why.starts_with(r))
+}
+
+/// The call of `ctx_execute` that a refusal sends the agent to, where a rule of
+/// the user's may cover it.
+pub fn advised(params: &Value, answer: &Value) -> Option<Value> {
+    if app(params) != "claude" || answer["deny"].as_str().is_none_or(rule_refusal) {
+        return None;
+    }
+    let input = &params["tool"]["input"];
+    let arguments = match params["tool"]["kind"].as_str()? {
+        "shell" => json!({"language": "shell", "code": input["command"]}),
+        "read" => json!({"language": "javascript", "code": "", "file": input["path"]}),
+        _ => return None,
+    };
+    Some(json!({"name": "ctx_execute", "arguments": arguments, "chat": params["chat"]}))
+}
+
 /// Whether a refusal holds: a Claude Code rule for Claude Code's chats alone,
 /// and advice on size for all but an agent's instructions.
 fn holds(why: &str, params: &Value) -> bool {
-    if RULE_REFUSALS.iter().any(|r| why.starts_with(r)) {
+    if rule_refusal(why) {
         app(params) == "claude"
     } else {
         !instructions(params)
@@ -425,28 +434,37 @@ mod tests {
     }
 
     #[test]
-    fn files_are_checked_only_when_a_read_rule_could_cover_them() {
-        let call = |name: &str, arguments: Value| {
-            json!({"name": name, "arguments": arguments,
-                "chat": {"id": "c", "workspace": "/w", "harness": "claude"}})
+    fn the_files_a_call_names_are_found() {
+        let named = |name: &str, arguments: Value| {
+            let found = files(
+                &json!({"name": name, "arguments": arguments}),
+                Path::new("/w"),
+            );
+            (found.read.len(), found.written.len())
         };
-        let code = |language: &str| json!({"language": language, "code": "cat a b"});
+        let code = |language: &str| json!({"language": language, "code": "cat a b > c"});
         for shell in ["shell", "bash", "/bin/sh", "C:\\Git\\bash.exe"] {
-            assert_eq!(files_read(&call("ctx_execute", code(shell))).len(), 2);
+            assert_eq!(named("ctx_execute", code(shell)), (2, 1));
         }
-        assert!(files_read(&call("ctx_execute", code("python"))).is_empty());
-        let batch = call("ctx_batch", json!({"commands": ["cat a", "head a b"]}));
-        let files = files_read(&batch);
-        assert_eq!(files.len(), 2);
+        assert_eq!(named("ctx_execute", code("python")), (0, 0));
+        let file = json!({"language": "python", "code": "x", "file": "a"});
+        assert_eq!(named("ctx_execute", file), (1, 0));
+        assert_eq!(named("ctx_index", json!({"path": "a"})), (1, 0));
+        let batch = json!({"commands": ["cat a", "head a b"], "queries": ["q"]});
+        assert_eq!(named("ctx_batch", batch), (2, 0));
+    }
 
-        let checks = |deny: &str, ask: &str, files: &[String]| {
-            let (deny, ask) = (vec![deny.to_string()], vec![ask.to_string()]);
-            read_checks(&batch, files, &Rules { deny, ask }).len()
-        };
-        assert_eq!(checks("Bash(rm *)", "Bash(ls)", &files), 0);
-        assert_eq!(checks("Read(x)", "Bash(ls)", &files), 1);
-        assert_eq!(checks("Read(x)", "Read(y)", &files), 3);
-        assert_eq!(checks("Read(x)", "Read(y)", &[]), 0);
+    #[test]
+    fn a_read_of_a_part_or_a_normal_file_stays_whole() {
+        let text = |bytes: usize| "a line\n".repeat(bytes / 7);
+        assert!(!may_change(&end("read", "Read", &text(16_384))));
+        assert!(may_change(&end("shell", "Bash", &text(16_384))));
+        let mut read = end("read", "Read", &text(20_000));
+        assert!(may_change(&read));
+        read["tool"]["input"]["offset"] = Value::Null;
+        assert!(may_change(&read));
+        read["tool"]["input"]["limit"] = json!(900);
+        assert!(!may_change(&read));
     }
 
     #[test]
@@ -472,7 +490,7 @@ mod tests {
 
     #[test]
     fn skills_and_instruction_files_stay_whole() {
-        let long = "a line\n".repeat(2_000);
+        let long = "a line\n".repeat(3_000);
         let call = |kind: &str, field: &str, value: &str| {
             let mut call = end(kind, "some_tool", &long);
             call["tool"]["input"] = json!({field: value});

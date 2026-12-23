@@ -14,7 +14,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -28,7 +28,7 @@ const NOTE_TIME: Duration = Duration::from_secs(30);
 /// Calls waiting to be written down; more are dropped.
 const NOTE_QUEUE: usize = 256;
 /// How long a tool waits for Node when it is still on its way.
-const NODE_WAIT: Duration = Duration::from_secs(120);
+const NODE_WAIT: Duration = Duration::from_secs(10);
 
 fn send(message: Value) {
     let mut out = std::io::stdout().lock();
@@ -42,22 +42,38 @@ fn answer(id: &Value, result: Value) {
 }
 
 /// What a hook gives RMA for one request.
-fn hook(method: &str, params: &Value, engine: &Engine, notes: &SyncSender<Value>) -> Value {
+fn hook(
+    method: &str,
+    params: &Value,
+    engine: &Engine,
+    notes: &SyncSender<Value>,
+) -> Result<Value, &'static str> {
+    let until = Instant::now() + HOOK_TIME;
+    // After an error RMA asks again with the chat's next message.
+    if method == "chat/session_start" && !engine.is_ready() {
+        return Err("Context Mode has no Node to run on yet");
+    }
     let Some(payload) = words::payload(method, params) else {
         // A new conversation has nothing to ask, and still its opening words.
-        return words::reply(method, params, None);
+        return Ok(words::reply(method, params, None));
     };
     // Context Mode leaves a short output as it is and only remembers the call.
     if method == "chat/tool_end" && !words::may_change(params) {
         let _ = notes.try_send(payload);
-        return json!({});
+        return Ok(json!({}));
     }
-    // The App has a rule of the user's for this page, and applies it itself.
-    if method == "chat/tool_start" && engine.fetch_has_rule(params) {
-        return json!({});
+    // Context Mode refuses every fetch, in favour of `ctx_index`. That cannot
+    // read each page the App can, so a long page is cut afterwards instead.
+    if method == "chat/tool_start" && params["tool"]["kind"] == "fetch" {
+        return Ok(json!({}));
     }
     let reply = engine.hook(&payload, HOOK_TIME);
-    words::reply(method, params, reply.as_ref())
+    let answer = words::reply(method, params, reply.as_ref());
+    // An agent is not sent to a tool that would refuse the call as well.
+    if words::advised(params, &answer).is_some_and(|call| !engine.allows(&call, until)) {
+        return Ok(json!({}));
+    }
+    Ok(answer)
 }
 
 fn tool(params: &Value, engine: &Engine, cancel: &Cancel) -> Value {
@@ -115,7 +131,11 @@ fn main() {
             }
             "chat/session_start" | "chat/turn_start" | "chat/tool_start" | "chat/tool_end" => {
                 let (engine, notes) = (engine.clone(), notes.clone());
-                std::thread::spawn(move || answer(&id, hook(&method, &params, &engine, &notes)));
+                std::thread::spawn(move || match hook(&method, &params, &engine, &notes) {
+                    Ok(result) => answer(&id, result),
+                    Err(why) => send(json!({"jsonrpc": "2.0", "id": id,
+                        "error": {"code": -32000, "message": why}})),
+                });
             }
             "tools/call" => {
                 let (engine, calls) = (engine.clone(), calls.clone());
@@ -132,4 +152,22 @@ fn main() {
         }
     }
     // stdin closed: RMA is gone, and the servers end with their own stdin.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_node_no_chat_is_told_of_the_tools() {
+        let engine = Engine::new("".into(), "".into(), Arc::default());
+        let (notes, _writing) = sync_channel(1);
+        for source in ["startup", "resume", "compact"] {
+            let params = json!({"chat": {"id": "c", "harness": "codex"}, "source": source});
+            assert!(hook("chat/session_start", &params, &engine, &notes).is_err());
+        }
+        let params = json!({"chat": {"id": "c", "harness": "codex"}, "text": "hi"});
+        let said = hook("chat/turn_start", &params, &engine, &notes);
+        assert_eq!(said, Ok(json!({})));
+    }
 }

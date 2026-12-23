@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::node::Node;
 use crate::rules::Rules;
@@ -37,8 +38,9 @@ pub fn quiet(command: &mut Command) {
     let _ = command;
 }
 
-/// A project folder, and whether its chat is Claude Code's.
-type Place = (PathBuf, bool);
+/// A project folder, and the folder Context Mode is to take for the user's
+/// Claude Code settings, if not theirs.
+type Place = (PathBuf, Option<PathBuf>);
 /// A place's server. Held while one starts, so that other places need not wait.
 type Slot = Arc<Mutex<Option<Arc<Server>>>>;
 
@@ -59,7 +61,7 @@ impl Engine {
         }
     }
 
-    fn command(&self, node: &Path, script: &str, claude: bool) -> Command {
+    fn command(&self, node: &Path, script: &str, settings: Option<&Path>) -> Command {
         let mut command = Command::new(node);
         command
             .arg(self.folder.join(script))
@@ -74,9 +76,8 @@ impl Engine {
                 command.env_remove(name.as_ref());
             }
         }
-        // The user's Claude Code rules hold for Claude Code chats alone.
-        if !claude {
-            command.env("CLAUDE_CONFIG_DIR", self.data.join("no-claude"));
+        if let Some(settings) = settings {
+            command.env("CLAUDE_CONFIG_DIR", settings);
         }
         command.env("CONTEXT_MODE_DATA_DIR", self.data.join("store"));
         // The agent's JavaScript runs on the same Node, after any of the user's.
@@ -95,23 +96,25 @@ impl Engine {
     /// Run the hook for one event. None when it says nothing, or not in time.
     pub fn hook(&self, payload: &Value, limit: Duration) -> Option<Value> {
         let node = self.node.ready()?;
-        self.run_hook(&node, payload, limit, false).ok()
+        self.run_hook(&node, payload, limit, None).ok()
     }
 
-    /// The hook's answer, Null when it ended well and had nothing to say. When
-    /// `strict`, it refuses what it cannot find the user's rules for.
+    /// The hook's answer, Null when it ended well and had nothing to say. With
+    /// `rules`, a folder with settings, it refuses what it cannot check.
     fn run_hook(
         &self,
         node: &Path,
         payload: &Value,
         limit: Duration,
-        strict: bool,
+        rules: Option<&Path>,
     ) -> Result<Value, String> {
         let started = Instant::now();
         let failed = |e: std::io::Error| e.to_string();
-        let claude = payload["rma_claude"] == json!(true);
-        let mut command = self.command(node, "hook.mjs", claude);
-        if strict {
+        // The user's Claude Code rules hold for Claude Code chats alone.
+        let none = self.no_rules();
+        let other = (payload["rma_claude"] != json!(true)).then_some(&*none);
+        let mut command = self.command(node, "hook.mjs", rules.or(other));
+        if rules.is_some() {
             command.env("CONTEXT_MODE_REQUIRE_SECURITY", "1");
         }
         let mut child = command.current_dir(&self.folder).spawn().map_err(failed)?;
@@ -147,56 +150,62 @@ impl Engine {
         }
     }
 
+    /// A settings folder without rules.
+    fn no_rules(&self) -> PathBuf {
+        self.data.join("no-claude")
+    }
+
     /// Hold a call of one of the agent's tools against the user's Claude Code
     /// rules, which the App does not know to apply to it. Without an answer
-    /// the call does not run.
-    fn check(&self, node: &Path, params: &Value) -> Result<(), String> {
+    /// the call does not run. Gives a settings folder with the rules that hold.
+    fn check(&self, node: &Path, params: &Value, until: Instant) -> Result<PathBuf, String> {
         let Some(payload) = words::check(params) else {
-            return Ok(());
+            return Ok(self.no_rules());
         };
         let unchecked = |why: String| {
             format!("Context Mode could not check this call against the user's rules ({why}), so it did not run. Use your other tools.")
         };
-        let holds = |said: &Value| words::refusal(params, said).map_or(Ok(()), Err);
-        let hook = |payload: &Value| {
-            let said = self.run_hook(node, payload, CHECK_TIME, true);
-            holds(&said.map_err(unchecked)?)
-        };
+        let holds = |said: Value| words::refusal(params, &said).map_or(Ok(()), Err);
         let rules = Rules::read(&words::project(params)).map_err(unchecked)?;
-        hook(&payload)?;
-        let arguments = &params["arguments"];
-        if let Some(url) = arguments["url"].as_str() {
+        let files = words::files(params, &rules.root);
+        let read = rules.files(&["Read"], &files.read);
+        let written = rules.files(&["Edit", "Write"], &files.written);
+        read.into_iter().chain(written).try_for_each(holds)?;
+        if let Some(url) = params["arguments"]["url"].as_str() {
             if let Some(said) = fetch_rule(node, &rules, url).map_err(unchecked)? {
-                holds(&said)?;
+                holds(said)?;
             }
         }
-        let files = words::files_read(params);
-        if !files.is_empty() || arguments["file"].is_string() || arguments["path"].is_string() {
-            if let Some(said) = rules.any_read() {
-                holds(&said)?;
-            }
-        }
-        words::read_checks(params, &files, &rules)
-            .iter()
-            .try_for_each(hook)
+        let folder = self.keep(&rules).map_err(|e| unchecked(e.to_string()))?;
+        let left = until.saturating_duration_since(Instant::now());
+        let said = self.run_hook(node, &payload, left, Some(&folder));
+        holds(said.map_err(unchecked)?)?;
+        Ok(folder)
     }
 
-    /// Whether the App fetches a page that a rule of the user's is for. Such a
-    /// call is the App's to refuse or ask about, not to be sent to `ctx_index`.
-    pub fn fetch_has_rule(&self, params: &Value) -> bool {
-        let tool = &params["tool"];
-        let url = tool["input"]["url"]
-            .as_str()
-            .filter(|_| tool["kind"] == "fetch");
-        let (Some(url), "claude") = (url, words::app(params)) else {
-            return false;
-        };
-        let Some(node) = self.node.ready() else {
-            return false;
-        };
-        Rules::read(&words::project(params))
-            .and_then(|rules| fetch_rule(&node, &rules, url))
-            .map_or(true, |said| said.is_some())
+    /// A settings folder with these rules, named after them.
+    fn keep(&self, rules: &Rules) -> std::io::Result<PathBuf> {
+        let text = rules.settings().to_string();
+        let hash = Sha256::digest(&text);
+        let name: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
+        let folder = self.data.join("rules").join(name);
+        let file = folder.join("settings.json");
+        if std::fs::read_to_string(&file).ok().as_ref() != Some(&text) {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(file, text)?;
+        }
+        Ok(folder)
+    }
+
+    /// Whether the user's rules let one of the agent's tools run, as far as
+    /// that can be told in time.
+    pub fn allows(&self, params: &Value, until: Instant) -> bool {
+        let node = self.node.ready();
+        node.is_some_and(|node| self.check(&node, params, until).is_ok())
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.node.ready().is_some()
     }
 
     /// Run one of the agent's tools.
@@ -207,8 +216,11 @@ impl Engine {
         cancel: &Cancel,
     ) -> Result<Value, String> {
         let node = self.node.wait(node_wait)?;
-        self.check(&node, params)?;
-        let place = (words::project(params), words::app(params) == "claude");
+        let rules = self.check(&node, params, Instant::now() + CHECK_TIME)?;
+        // This one leaves out files that a rule covers. The others run code,
+        // which is to find the user's own settings folder.
+        let settings = (params["name"] == "ctx_index").then_some(rules);
+        let place = (words::project(params), settings);
         let server = self.server(&node, &place)?;
         let call = json!({
             "name": params["name"],
@@ -229,7 +241,7 @@ impl Engine {
             return Ok(server.clone());
         }
         std::fs::create_dir_all(&self.data).map_err(|e| e.to_string())?;
-        let mut command = self.command(node, "server.mjs", place.1);
+        let mut command = self.command(node, "server.mjs", place.1.as_deref());
         // Not run in the project: Windows keeps a program's folder from being
         // removed or renamed.
         command
@@ -491,7 +503,7 @@ mod tests {
         }
         let node = engine.node.wait(START_TIME).unwrap();
         let endless = json!({"tool_input": {"code": "setInterval(() => {}, 1000)"}});
-        let late = engine.run_hook(&node, &endless, Duration::from_millis(500), true);
+        let late = engine.run_hook(&node, &endless, Duration::from_millis(500), Some(&folder));
         assert!(late.is_err());
         drop(engine);
         let _ = std::fs::remove_dir_all(folder);
@@ -501,7 +513,7 @@ mod tests {
     fn the_server_is_told_when_a_call_runs_out_of_time() {
         let (engine, folder) = engine("late");
         let node = engine.node.wait(START_TIME).unwrap();
-        let server = engine.server(&node, &("w".into(), false)).unwrap();
+        let server = engine.server(&node, &("w".into(), None)).unwrap();
         let limit = Duration::from_millis(300);
         let call = json!({"name": "never"});
         let late = server.call("tools/call", call, limit, &Cancel::default());
@@ -522,7 +534,7 @@ mod tests {
         assert!(run(&engine, "w", "").is_ok());
         let node = engine.node.wait(START_TIME).unwrap();
         let slow = engine.clone();
-        std::thread::spawn(move || slow.server(&node, &("slow".into(), false)).is_ok());
+        std::thread::spawn(move || slow.server(&node, &("slow".into(), None)).is_ok());
         std::thread::sleep(Duration::from_millis(500));
         let started = Instant::now();
         assert!(run(&engine, "w", "").is_ok());

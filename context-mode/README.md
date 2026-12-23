@@ -12,7 +12,9 @@ It needs an RMA with plugin tool hooks. An older RMA refuses it at review.
   the agent reads the parts that matter: the failing test, not the 900 that
   passed. It can look up the rest whenever it needs it. The chat still shows
   you the full output.
-- Skills and instruction files such as `AGENTS.md` are always read whole.
+- Skills and instruction files such as `AGENTS.md` are always read whole. So is
+  a file of up to 16 KB that the agent opens with its App's read tool, and any
+  part of a larger one that it asks for.
 - Any other very large file is not read whole. The agent is told to read a part
   of it, or to work the answer out with a few lines of code.
 - When a long chat is compacted, or picked up again another day, the agent is
@@ -25,19 +27,31 @@ that is already open has it from your next message. Not covered: Antigravity,
 Codex on a ChatGPT plan, chats at the Direct integration level, and chats in an
 App's own terminal.
 
+Two Apps get less of it, because their agents call tools from scripts whose
+results cannot be changed:
+
+- **Codex:** with most models, output is not shortened.
+- **OpenCode:** results of MCP tools are not shortened.
+
+The `ctx_` tools, the reminders after a compaction and the refusal of very large
+reads work there too.
+
 If anything goes wrong with it, the chat goes on as if the plugin were off.
 
 ## What it stores, sends and runs
 
 - What it keeps out of a chat is stored in the plugin's own data folder. RMA
-  does not delete that folder with the plugin: it is `plugin-data/context-mode`
-  inside RMA's data folder, and you can delete it once the plugin is removed.
+  does not delete that folder with the plugin: it is the one in `plugin-data`,
+  inside RMA's data folder, whose name starts with `context-mode@`. You can
+  delete it once the plugin is removed.
 - Nothing is sent anywhere. `ctx_index` fetches a web page when the agent asks
   for one.
-- `ctx_execute` and `ctx_batch` run the agent's code on your computer as you,
-  like the agent's own shell. Your App asks before using them as it does for
-  any plugin tool. Your Claude Code rules hold for them as the next section
-  says.
+- `ctx_execute` and `ctx_batch` run the agent's code on your computer with all
+  of your own access, at the root of the project's repository. They run outside
+  any sandbox your App puts around its own shell, such as Codex's, which limits
+  writes to the project or, in plan mode, allows none. Your App asks before
+  using them as it does for any plugin tool. Your Claude Code rules hold for
+  them as the next section says.
 - Context Mode runs on Node 24.15 or later. If you do not have it, the plugin
   downloads Node 24.22.1 from nodejs.org once (30 to 95 MB),
   checks it against the hash in its source, and keeps it in its data folder.
@@ -54,17 +68,21 @@ Claude Code's own tool, which can ask you.
 - `Read` rules hold for the file or folder given to `ctx_execute` or
   `ctx_index`, and for files that a shell command names to `cat`, `head`,
   `tail`, `sed`, `tee` or `<`. Files they cover are left out when `ctx_index`
-  is given the folder around them. They do not hold for files that a command
-  reaches through a variable, a wildcard, a link, a script or another program,
-  or that code in another language opens.
+  is given the folder around them.
+- `Edit` and `Write` rules hold for files that a shell command names to `>`,
+  `>>`, `tee` or `sed -i`.
+- `Read`, `Edit` and `Write` rules do not hold for files that a command reaches
+  through a variable, a wildcard, a link, a script or another program such as
+  `cp` or `rm`, or that code in another language opens.
 - `WebFetch` rules hold for the address given to `ctx_index`, not for pages it
   redirects to or that a command or code fetches.
 
-The rules are those in `.claude/settings.json` and
-`.claude/settings.local.json` at the root of the project's repository, and in
-your own `settings.json`. If one of these files is there but cannot be read,
-none of these three tools runs. Managed settings are not read, and a `Bash`
-rule without parentheses is not applied: write `Bash(*)`.
+The rules are those in your own `settings.json`, and in `.claude/settings.json`
+and `.claude/settings.local.json` in the chat's folder, as in Claude Code. When
+that is a folder inside a repository, those at the repository's root hold too.
+If one of these files is there but cannot be read, none of these three tools
+runs. Managed settings are not read, and a `Bash` rule without parentheses is
+not applied: write `Bash(*)`.
 
 In other Apps these rules do not apply, except that `ctx_index` does not store
 files that the project's own Claude Code settings deny reading.

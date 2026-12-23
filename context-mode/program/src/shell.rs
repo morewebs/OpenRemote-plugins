@@ -1,6 +1,6 @@
 //! The files a shell command names to the commands that Claude Code holds
-//! against the user's `Read` rules. Only what is written out is found, not what
-//! a variable, a wildcard or a script comes to.
+//! against the user's `Read` and `Edit` rules. Only what is written out is
+//! found, not what a variable, a wildcard or a script comes to.
 
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
@@ -12,14 +12,19 @@ const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "eval"];
 /// Commands inside commands beyond this many are read as if beside them.
 const DEEPEST: usize = 50;
 
-/// The files `code` reads when it is run in `folder`, each once.
-pub fn files_read(code: &str, folder: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    read(code, folder, 0, &mut found);
-    found
+/// Files by what is done with them, each once.
+#[derive(Default)]
+pub struct Files {
+    pub read: Vec<String>,
+    pub written: Vec<String>,
 }
 
-fn read(code: &str, folder: &Path, depth: usize, found: &mut Vec<String>) {
+/// Add the files `code` reads and writes when it is run in `folder`.
+pub fn files(code: &str, folder: &Path, found: &mut Files) {
+    read(code, folder, 0, found);
+}
+
+fn read(code: &str, folder: &Path, depth: usize, found: &mut Files) {
     let code = code.replace("\r\n", "\n");
     let mut shell = Shell {
         text: code.chars().peekable(),
@@ -36,7 +41,8 @@ enum Use {
     #[default]
     Argument,
     Input,
-    /// An output file, or text given as input.
+    Output,
+    /// Text given as input, or the number of an open file.
     Other,
     HeredocEnd,
 }
@@ -45,6 +51,8 @@ enum Use {
 struct Command {
     words: Vec<String>,
     word: Option<String>,
+    /// Whether any of the word was quoted.
+    quoted: bool,
     next: Use,
     folder: PathBuf,
 }
@@ -58,9 +66,10 @@ impl Command {
 struct Shell<'a> {
     text: Peekable<Chars<'a>>,
     depth: usize,
-    /// The last lines of the heredocs that begin after this line.
-    heredocs: Vec<String>,
-    found: &'a mut Vec<String>,
+    /// The last lines of the heredocs that begin after this line, and whether
+    /// each was quoted.
+    heredocs: Vec<(String, bool)>,
+    found: &'a mut Files,
 }
 
 impl Shell<'_> {
@@ -79,6 +88,7 @@ impl Shell<'_> {
                 break;
             }
             let peek = self.text.peek().copied();
+            now.quoted |= matches!(c, '\'' | '"') || c == '\\' && peek != Some('\n');
             match c {
                 '\\' => match self.text.next() {
                     Some('\n') | None => {}
@@ -90,7 +100,7 @@ impl Shell<'_> {
                         now.push(c);
                     }
                 }
-                '"' => self.quoted(&mut now),
+                '"' => self.quoted(&mut now, Some('"')),
                 '`' => self.commands(Some('`'), now.folder.clone()),
                 '$' if peek == Some('(') => {
                     now.push(c);
@@ -107,7 +117,7 @@ impl Shell<'_> {
                 ';' | '|' | '&' | ')' => self.end_command(&mut now),
                 '\n' => {
                     self.end_command(&mut now);
-                    self.skip_heredocs();
+                    self.skip_heredocs(&now.folder);
                 }
                 c if c.is_whitespace() => self.end_word(&mut now),
                 c => now.push(c),
@@ -123,11 +133,13 @@ impl Shell<'_> {
         self.commands(Some(')'), now.folder.clone());
     }
 
-    fn quoted(&mut self, now: &mut Command) {
+    /// Text up to `end`, or all there is, in which only `$(` and '`' begin
+    /// commands.
+    fn quoted(&mut self, now: &mut Command, end: Option<char>) {
         now.word.get_or_insert_default();
         while let Some(c) = self.text.next() {
             match c {
-                '"' => return,
+                c if Some(c) == end => return,
                 '\\' => match self.text.next() {
                     Some('\n') | None => {}
                     Some(c) => {
@@ -162,8 +174,13 @@ impl Shell<'_> {
         }
         let mut is = |c: char| self.text.next_if_eq(&c).is_some();
         now.next = if c == '>' {
-            let _ = is('>') || is('|') || is('&');
-            Use::Other
+            let _ = is('>') || is('|');
+            let number = is('&') && self.text.peek().is_some_and(|c| "-0123456789".contains(*c));
+            if number {
+                Use::Other
+            } else {
+                Use::Output
+            }
         } else if is('&') {
             Use::Other
         } else if is('<') {
@@ -179,27 +196,46 @@ impl Shell<'_> {
         };
     }
 
-    /// A heredoc's text is no command.
-    fn skip_heredocs(&mut self) {
-        for end in std::mem::take(&mut self.heredocs) {
+    /// A heredoc's text is no command. The shell still runs those inside it,
+    /// unless its end was quoted.
+    fn skip_heredocs(&mut self, folder: &Path) {
+        for (end, quoted) in std::mem::take(&mut self.heredocs) {
             let mut rest = self.text.clone();
+            let mut body = String::new();
             while rest.peek().is_some() {
                 let line: String = rest.by_ref().take_while(|c| *c != '\n').collect();
                 if line.trim_start_matches('\t') == end {
                     self.text = rest;
+                    if !quoted {
+                        let mut inside = Shell {
+                            text: body.chars().peekable(),
+                            depth: self.depth,
+                            heredocs: Vec::new(),
+                            found: self.found,
+                        };
+                        let mut now = Command {
+                            folder: folder.to_path_buf(),
+                            ..Command::default()
+                        };
+                        inside.quoted(&mut now, None);
+                    }
                     break;
                 }
+                body.push_str(&line);
+                body.push('\n');
             }
         }
     }
 
     fn end_word(&mut self, now: &mut Command) {
+        let quoted = std::mem::take(&mut now.quoted);
         let Some(word) = now.word.take() else { return };
         match std::mem::take(&mut now.next) {
             Use::Argument => now.words.push(word),
-            Use::Input => self.file(&word, &now.folder),
+            Use::Input => add(&mut self.found.read, &word, &now.folder),
+            Use::Output => add(&mut self.found.written, &word, &now.folder),
             Use::Other => {}
-            Use::HeredocEnd => self.heredocs.push(word),
+            Use::HeredocEnd => self.heredocs.push((word, quoted)),
         }
     }
 
@@ -214,8 +250,13 @@ impl Shell<'_> {
         // Anywhere in the command, as in `sudo cat` and `xargs cat`.
         let at = |names: &[&str]| words.iter().position(|w| names.contains(&&*program(w)));
         if let Some(at) = at(&READERS) {
-            for file in operands(&program(&words[at]), &words[at + 1..]) {
-                self.file(file, &now.folder);
+            let (reader, words) = (program(&words[at]), &words[at + 1..]);
+            let writes = reader == "tee" || reader == "sed" && words.iter().any(|w| in_place(w));
+            for file in operands(&reader, words) {
+                add(&mut self.found.read, file, &now.folder);
+                if writes {
+                    add(&mut self.found.written, file, &now.folder);
+                }
             }
         }
         if let Some(at) = at(&SHELLS).filter(|_| self.depth <= DEEPEST) {
@@ -224,13 +265,21 @@ impl Shell<'_> {
             }
         }
     }
+}
 
-    fn file(&mut self, word: &str, folder: &Path) {
-        let file = folder.join(path(word)).to_string_lossy().into_owned();
-        if !word.is_empty() && word != "-" && !self.found.contains(&file) {
-            self.found.push(file);
-        }
+fn add(files: &mut Vec<String>, word: &str, folder: &Path) {
+    let file = folder.join(path(word)).to_string_lossy().into_owned();
+    // What is in `/dev` is a device.
+    if !word.is_empty() && word != "-" && !word.starts_with("/dev/") && !files.contains(&file) {
+        files.push(file);
     }
+}
+
+/// Whether this argument may tell sed to change its files. Taking one that does
+/// not for one that does only asks more of the rules.
+fn in_place(word: &str) -> bool {
+    word.starts_with("--in-place")
+        || word.starts_with('-') && !word.starts_with("--") && word.contains('i')
 }
 
 /// A program's name without its folder.
@@ -308,11 +357,17 @@ fn path(word: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    fn all(code: &str) -> Files {
+        let mut found = Files::default();
+        files(code, Path::new("/w"), &mut found);
+        for file in found.read.iter_mut().chain(&mut found.written) {
+            *file = file.replace('\\', "/");
+        }
+        found
+    }
+
     fn found(code: &str) -> Vec<String> {
-        files_read(code, Path::new("/w"))
-            .iter()
-            .map(|f| f.replace('\\', "/"))
-            .collect()
+        all(code).read
     }
 
     #[test]
@@ -344,6 +399,10 @@ mod tests {
             "cat \\\n  .env",
             "cat <<EOF\ndon't\nEOF\ncat .env",
             "cat&>/dev/null .env",
+            "cat <<EOF\nit's \" $(cat .env)\nEOF",
+            "cat <<-EOF\n`cat .env`\n\tEOF",
+            "cat << \\\nEOF\n$(cat .env)\nEOF",
+            "cd sub; cat <<A <<'B'\n$(cat ../.env)\nA\n$(cat b)\nB",
         ] {
             let found = found(code);
             assert!(
@@ -355,7 +414,7 @@ mod tests {
         }
         let home = crate::words::home().unwrap().join("key");
         for code in ["cat ~/key", "cat \"$HOME/key\"", "cd; cat key"] {
-            assert_eq!(files_read(code, Path::new("/w")), [home.to_string_lossy()]);
+            assert_eq!(found(code), [home.to_string_lossy().replace('\\', "/")]);
         }
         if cfg!(windows) {
             assert_eq!(found("cat /c/a/.env"), ["c:/a/.env"]);
@@ -372,6 +431,9 @@ mod tests {
             "sed 5p",
             "cat <<EOF\ncat .env\nEOF",
             "cat <<'EOF' > a.md\n$(cat .env)\nEOF",
+            "cat <<\"EOF\"\n$(cat .env)\nEOF",
+            "cat <<\\EOF\n`cat .env`\nEOF",
+            "cat <<EOF\n\\$(cat .env)\nEOF",
             "wc <<< .env",
             "cat -",
             "# cat .env",
@@ -380,6 +442,37 @@ mod tests {
         }
         assert_eq!(found("cd sub && cat .env"), ["/w/sub/.env"]);
         assert_eq!(found("cat a a b"), ["/w/a", "/w/b"]);
+    }
+
+    #[test]
+    fn files_a_command_writes_are_found() {
+        for code in [
+            "echo x > a",
+            "echo x >>a",
+            "echo x >| a",
+            "ls 2>a 1>&2",
+            "ls &> a",
+            "ls >& a",
+            "echo x | tee -a a",
+            "sed -i s/x/y/ a",
+            "sed -Ei.bak -e s/x/y/ a",
+            "sed --in-place=.bak s/x/y/ a",
+            "bash -c 'echo x > a'",
+            "echo $(echo x > a)",
+            "cat <<EOF > a\ntext\nEOF",
+        ] {
+            assert_eq!(all(code).written, ["/w/a"], "{code}");
+        }
+        for code in [
+            "cat a",
+            "sed -n 1p a",
+            "ls >/dev/null 2>&1",
+            "ls 2>&-",
+            "echo '> a'",
+            "wc < a",
+        ] {
+            assert_eq!(all(code).written, [""; 0], "{code}");
+        }
     }
 
     #[test]

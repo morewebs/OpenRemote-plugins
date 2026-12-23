@@ -18,16 +18,21 @@ struct Plugin {
 
 impl Plugin {
     fn start(name: &str) -> Self {
+        Self::start_with(name, |_, _| {})
+    }
+
+    fn start_with(name: &str, change: impl Fn(&mut Command, &Path)) -> Self {
         let folder = std::env::temp_dir().join(format!("ctx-{name}-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("project")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_context-mode-plugin"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_context-mode-plugin"));
+        command
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
             .env("OPENREMOTE_PLUGIN_DATA", folder.join("data"))
             .env("CLAUDE_CONFIG_DIR", folder.join("claude"))
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stdout(Stdio::piped());
+        change(&mut command, &folder);
+        let mut child = command.spawn().unwrap();
         let mut plugin = Self {
             stdin: child.stdin.take().unwrap(),
             stdout: BufReader::new(child.stdout.take().unwrap()),
@@ -144,6 +149,12 @@ fn a_long_output_is_cut_and_the_rest_can_be_found() {
     let found = plugin.tool("ctx_search", json!({"queries": ["ok 512"]}));
     assert!(found.contains("ok 512"), "{found}");
 
+    // A web page is cut like it, as its fetch is never refused.
+    let page = json!({"url": "http://127.0.0.1:9/"});
+    assert_eq!(plugin.before("fetch", page.clone()), json!({}));
+    let reply = plugin.after("fetch", page, &log.replace("passes", "is a line"));
+    assert!(reply["output"].as_str().expect("a cut page").len() < 6_000);
+
     // A short one stays whole.
     let short = plugin.after("shell", json!({"command": "ls"}), "a.txt");
     assert_eq!(short, json!({}));
@@ -160,6 +171,14 @@ fn a_big_file_is_not_read_whole_and_a_compacted_chat_is_reminded() {
         json!({"chat": chat, "turn": 0, "call": "c1",
                "tool": {"name": "read_file", "kind": "read", "input": input}})
     };
+    // A normal source file, and a part of any file, stay as they are.
+    let source = "    let next = line.trim(); // a step\n".repeat(280);
+    assert!(source.len() > 10_000);
+    let normal = json!({"path": "a.rs"});
+    assert_eq!(plugin.after("read", normal, &source), json!({}));
+    let part = json!({"path": file, "offset": 1, "limit": 900});
+    assert_eq!(plugin.after("read", part, &long_log().repeat(2)), json!({}));
+
     let whole = plugin.ask("chat/tool_start", read(json!({"path": file})));
     let why = whole["deny"].as_str().expect("a reason");
     assert!(
@@ -194,6 +213,8 @@ fn a_big_file_is_not_read_whole_and_a_compacted_chat_is_reminded() {
 #[test]
 fn a_new_chat_is_told_about_the_tools() {
     let mut plugin = Plugin::start("new");
+    // Until Node is found, RMA is to ask again.
+    plugin.tool("ctx_stats", json!({}));
     let chat = plugin.chat();
     let said = plugin.ask(
         "chat/session_start",
@@ -259,10 +280,9 @@ fn a_page_the_users_rules_cover_is_not_fetched() {
     plugin.rules("claude", json!({"deny": ["WebFetch(domain:example.com)"]}));
     let why = plugin.refused("ctx_index", gone.clone());
     assert!(!why.contains("pattern"), "{why}");
-    // The App's own fetch is sent to `ctx_index`, unless the App has to ask.
-    assert!(plugin.before("fetch", gone.clone())["deny"].is_string());
-    plugin.rules("project/.claude", json!({"ask": ["WebFetch"]}));
+    // The App applies its rules to its own fetch.
     assert_eq!(plugin.before("fetch", gone.clone()), json!({}));
+    plugin.rules("project/.claude", json!({"ask": ["WebFetch"]}));
     let why = plugin.refused("ctx_index", gone.clone());
     assert!(why.contains("asked first"), "{why}");
     plugin.app = "codex";
@@ -290,6 +310,10 @@ fn a_command_does_not_print_a_file_the_users_rules_cover() {
         ("cat big.log .env", "matches deny pattern Read(./.env)"),
         ("wc -c < .env", "matches deny pattern Read(./.env)"),
         ("head -n 1 a.key", "asked first"),
+        (
+            "cat <<EOF\n$(cat .env)\nEOF",
+            "matches deny pattern Read(./.env)",
+        ),
     ] {
         for (name, arguments) in [
             ("ctx_execute", shell(command)),
@@ -400,4 +424,147 @@ fn a_cancelled_call_stops_its_code() {
     let left = count();
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(count(), left);
+}
+
+#[test]
+fn a_command_does_not_write_a_file_the_users_rules_cover() {
+    let mut plugin = Plugin::start("writes");
+    let rules = json!({"deny": ["Edit(./prod.yml)", "Write(./w.yml)"], "ask": ["Edit(*.lock)"]});
+    plugin.rules("claude", rules);
+    let project = plugin.folder.join("project");
+    for file in ["prod.yml", "w.yml", "a.lock"] {
+        std::fs::write(project.join(file), "x").unwrap();
+    }
+    let shell = |code: &str| json!({"language": "shell", "code": code});
+    plugin.app = "claude";
+    for (command, says) in [
+        ("echo y > prod.yml", "matches deny pattern Edit(./prod.yml)"),
+        (
+            "echo y >> prod.yml",
+            "matches deny pattern Edit(./prod.yml)",
+        ),
+        (
+            "sed -i s/x/y/ prod.yml",
+            "matches deny pattern Edit(./prod.yml)",
+        ),
+        ("echo y | tee w.yml", "matches deny pattern Write(./w.yml)"),
+        ("echo y > a.lock", "asked first"),
+    ] {
+        let why = plugin.refused("ctx_execute", shell(command));
+        assert!(why.contains(says), "{command}: {why}");
+        let batch = json!({"commands": [command], "queries": ["y"]});
+        plugin.refused("ctx_batch", batch);
+    }
+    for file in ["prod.yml", "w.yml", "a.lock"] {
+        assert_eq!(std::fs::read_to_string(project.join(file)).unwrap(), "x");
+    }
+    plugin.tool("ctx_execute", shell("cat prod.yml w.yml a.lock > out 2>&1"));
+    plugin.app = "codex";
+    plugin.tool("ctx_execute", shell("echo y > prod.yml"));
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn a_path_in_other_letter_case_is_the_same_file() {
+    let mut plugin = Plugin::start("case");
+    plugin.rules("claude", json!({"deny": ["Read(./.env)"]}));
+    std::fs::write(plugin.folder.join("project/.env"), "KEY=hidden").unwrap();
+    plugin.app = "claude";
+    for (name, arguments) in [
+        (
+            "ctx_execute",
+            json!({"language": "shell", "code": "cat .ENV"}),
+        ),
+        (
+            "ctx_execute",
+            json!({"language": "python", "code": "print(1)", "file": ".Env"}),
+        ),
+        ("ctx_index", json!({"path": ".ENV"})),
+    ] {
+        let why = plugin.refused(name, arguments);
+        assert!(why.contains("matches deny pattern"), "{why}");
+    }
+}
+
+#[test]
+fn a_chat_in_a_subfolder_has_that_folders_rules() {
+    let mut plugin = Plugin::start("below");
+    let git = plugin.folder.join("project/.git");
+    std::fs::create_dir_all(git.join("refs")).unwrap();
+    std::fs::create_dir_all(git.join("objects")).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let below = plugin.folder.join("project/pkg");
+    std::fs::create_dir_all(below.join("docs")).unwrap();
+    std::fs::write(below.join("docs/open.md"), "a zebra").unwrap();
+    std::fs::write(below.join("docs/secret.md"), "a giraffe").unwrap();
+    std::fs::write(plugin.folder.join("project/secret.md"), "fine").unwrap();
+    let rules = json!({"deny": ["Bash(echo SECRET*)", "Read(./docs/secret.md)"]});
+    plugin.rules("project/pkg/.claude", rules);
+
+    plugin.app = "claude";
+    let chat = json!({"id": "chat-1", "workspace": below, "harness": "claude"});
+    let mut call = |name: &str, arguments: Value| {
+        let params = json!({"name": name, "arguments": arguments, "chat": chat});
+        plugin.ask("tools/call", params).to_string()
+    };
+    let shell = |code: &str| json!({"language": "shell", "code": code});
+    for code in ["echo SECRET hi", "cat pkg/docs/secret.md"] {
+        let said = call("ctx_execute", shell(code));
+        assert!(said.contains("matches deny pattern"), "{code}: {said}");
+    }
+    let said = call("ctx_execute", shell("cat secret.md"));
+    assert!(said.contains("fine"), "{said}");
+    let said = call("ctx_index", json!({"path": "pkg/docs"}));
+    assert!(said.contains("Skipped 1 file"), "{said}");
+}
+
+#[test]
+fn an_agent_is_not_sent_to_a_tool_that_would_refuse() {
+    let mut plugin = Plugin::start("round");
+    plugin.tool("ctx_stats", json!({}));
+    let file = plugin.folder.join("project/big.log");
+    std::fs::write(&file, long_log().repeat(12)).unwrap();
+    let read = json!({"path": file});
+    // Context Mode refuses this one to subagents alone.
+    let curl = |plugin: &mut Plugin| {
+        let tool = json!({"name": "Bash", "kind": "shell", "input": {"command": "curl http://a.b/"},
+            "agent": {"id": "a1", "type": "general-purpose"}});
+        let params = json!({"chat": plugin.chat(), "turn": 0, "call": "c1", "tool": tool});
+        plugin.ask("chat/tool_start", params)
+    };
+    plugin.app = "claude";
+    assert!(curl(&mut plugin)["deny"].is_string());
+    assert!(plugin.before("read", read.clone())["deny"].is_string());
+    plugin.rules("claude", json!({"ask": ["Bash(curl *)", "Read(*.log)"]}));
+    assert_eq!(curl(&mut plugin), json!({}));
+    assert_eq!(plugin.before("read", read.clone()), json!({}));
+    std::fs::write(plugin.folder.join("claude/settings.json"), "{,}").unwrap();
+    assert_eq!(curl(&mut plugin), json!({}));
+    assert_eq!(plugin.before("read", read), json!({}));
+}
+
+#[test]
+fn code_finds_the_users_own_claude_folder() {
+    let code = "console.log('[' + process.env.CLAUDE_CONFIG_DIR + ']')";
+    let print = json!({"language": "javascript", "code": code});
+    let mut plugin = Plugin::start("own");
+    let own = plugin.folder.join("claude").display().to_string();
+    // The rules there are still not for other Apps' chats.
+    plugin.rules("claude", json!({"deny": ["Read(*.md)", "Bash(*)"]}));
+    std::fs::create_dir_all(plugin.folder.join("project/docs")).unwrap();
+    std::fs::write(plugin.folder.join("project/docs/a.md"), "a zebra").unwrap();
+    for app in ["codex", "grok", "opencode", "pi"] {
+        plugin.app = app;
+        let said = plugin.tool("ctx_execute", print.clone());
+        assert!(said.contains(&format!("[{own}]")), "{app}: {said}");
+        let said = plugin.tool("ctx_index", json!({"path": "docs"}));
+        assert!(!said.contains("Skipped"), "{app}: {said}");
+    }
+
+    let mut plugin = Plugin::start_with("unset", |command, folder| {
+        command.env_remove("CLAUDE_CONFIG_DIR");
+        command.env("HOME", folder).env("USERPROFILE", folder);
+    });
+    let said = plugin.tool("ctx_execute", print);
+    assert!(said.contains("[undefined]"), "{said}");
 }
