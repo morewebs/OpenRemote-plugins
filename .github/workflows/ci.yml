@@ -18,10 +18,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The version check compares with an earlier commit.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: node --test scripts/check-catalog.test.mjs scripts/build.test.mjs
       - run: node scripts/check-catalog.mjs
+        env:
+          CATALOG_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
 
   rust:
     name: Rust (${{ matrix.crate }} · ${{ matrix.os }})
