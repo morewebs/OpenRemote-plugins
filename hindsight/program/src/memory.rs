@@ -1,15 +1,17 @@
-//! What the plugin does with memory: the two turn hooks and the three tools.
+//! What the plugin does with memory: the turn and chat hooks, and the three
+//! tools.
 
-use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::chats::{Place, Turn};
 use crate::client::Server;
 use crate::project;
+use crate::queue::{now_ms, Closed, Queue};
 
 const DEFAULT_URL: &str = "http://localhost:8888";
 /// The bank Hindsight's coding agent integrations use, so memory is shared.
@@ -17,13 +19,10 @@ const DEFAULT_BANK: &str = "coding-agent::{gitProject}";
 
 /// RMA drops a `turn_start` reply after 8 seconds.
 const RECALL_WAIT: Duration = Duration::from_secs(6);
-const SAVE_WAIT: Duration = Duration::from_secs(30);
 const TOOL_WAIT: Duration = Duration::from_secs(45);
 const REFLECT_WAIT: Duration = Duration::from_secs(150);
 /// Messages go without recall this long after the server gave no answer.
 const COOL_DOWN: Duration = Duration::from_secs(60);
-/// The pauses between tries at a save, a few minutes in all.
-const RETRY_AFTER: [u64; 9] = [1, 2, 4, 8, 16, 32, 60, 60, 60];
 
 /// RMA cuts a plugin's context at this many characters.
 const CONTEXT_CHARS: usize = 4_000;
@@ -39,6 +38,7 @@ struct Settings {
     bank: String,
     recall: bool,
     save: bool,
+    delete_with_chat: bool,
 }
 
 impl Default for Settings {
@@ -61,29 +61,27 @@ impl Settings {
             bank: text("bank").unwrap_or_else(|| DEFAULT_BANK.into()),
             recall: values["recall"].as_bool().unwrap_or(true),
             save: values["save"].as_bool().unwrap_or(true),
+            delete_with_chat: values["delete_with_chat"].as_bool().unwrap_or(true),
         }
     }
-}
-
-/// A closed turn waiting to be saved, to the bank it closed under.
-pub struct Turn {
-    bank: String,
-    item: Value,
-    operation: String,
 }
 
 #[derive(Default)]
 pub struct Memory {
     settings: Mutex<Settings>,
-    /// Each chat's bank while its folder was there: a worktree can be
-    /// removed during the very turn that is then saved.
-    banks: Mutex<HashMap<String, String>>,
+    /// What the server still has to be told.
+    pub queue: Queue,
     /// When the server last gave a recall no answer.
     unreached: Mutex<Option<Instant>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Hindsight takes only UUIDs for a save's id.
+fn as_uuid(id: &str) -> Uuid {
+    Uuid::parse_str(id).unwrap_or_else(|_| Uuid::new_v5(&Uuid::NAMESPACE_OID, id.as_bytes()))
 }
 
 /// At most `max` characters, cut between them.
@@ -153,7 +151,9 @@ fn fill(template: &str, workspace: Option<&Path>) -> Result<String, String> {
 
 impl Memory {
     pub fn set_settings(&self, values: &Value) {
-        *lock(&self.settings) = Settings::read(values);
+        let settings = Settings::read(values);
+        self.queue.aim(Some(settings.server.clone()), settings.save);
+        *lock(&self.settings) = settings;
         *lock(&self.unreached) = None;
     }
 
@@ -161,17 +161,34 @@ impl Memory {
         lock(&self.settings).clone()
     }
 
+    /// Where what is queued is kept: the folder RMA gave this install.
+    pub fn open(&self, params: &Value) {
+        let given = params["plugin"]["data"].as_str().map(PathBuf::from);
+        let dir = given.or_else(|| std::env::var_os("OPENREMOTE_PLUGIN_DATA").map(PathBuf::from));
+        self.queue.open(dir.filter(|d| d.is_absolute()));
+    }
+
     fn bank(&self, template: &str, chat: &Value) -> Result<String, String> {
-        let id = chat["id"].as_str().unwrap_or("");
         let workspace = chat["workspace"].as_str().map(Path::new);
-        let key = format!("{id}\n{template}");
         if workspace.is_some_and(|w| !w.is_dir()) {
-            if let Some(bank) = lock(&self.banks).get(&key) {
-                return Ok(bank.clone());
+            let id = chat["id"].as_str().unwrap_or("");
+            if let Some(bank) = self.queue.bank_of(id, template) {
+                return Ok(bank);
             }
         }
-        let bank = fill(template, workspace)?;
-        lock(&self.banks).insert(key, bank.clone());
+        fill(template, workspace)
+    }
+
+    /// The bank of a turn's chat, noted for when its folder has gone.
+    fn turn_bank(&self, template: &str, params: &Value) -> Result<String, String> {
+        let chat = &params["chat"];
+        let bank = self.bank(template, chat)?;
+        if let Some(id) = chat["id"].as_str() {
+            let turn = params["turn"].as_u64().unwrap_or(u64::MAX);
+            if let Err(e) = self.queue.note_bank(id, template, &bank, turn) {
+                eprintln!("a chat's memory bank can't be noted: {e}");
+            }
+        }
         Ok(bank)
     }
 
@@ -182,7 +199,7 @@ impl Memory {
             return Ok(None);
         }
         // Named even with recall off, for a save after the folder has gone.
-        let bank = self.bank(&settings.bank, &params["chat"]);
+        let bank = self.turn_bank(&settings.bank, params);
         if !settings.recall || lock(&self.unreached).is_some_and(|at| at.elapsed() < COOL_DOWN) {
             return Ok(None);
         }
@@ -195,24 +212,28 @@ impl Memory {
                 }
                 failure.why
             })?;
+        self.queue.reached();
         Ok(background(&found, CONTEXT_CHARS))
     }
 
-    /// What there is to save of a closed turn.
-    pub fn turn_end(&self, params: &Value) -> Option<Turn> {
+    /// Ok once the turn is safe on disk; the server gets it from there. An
+    /// error has RMA send it again.
+    pub fn turn_end(&self, params: &Value) -> Result<(), String> {
         let settings = self.settings();
         let said = |key: &str| params[key].as_str().unwrap_or("").trim();
         let (user, assistant) = (said("user"), said("assistant"));
         if !settings.save || (user.is_empty() && assistant.is_empty()) {
-            return None;
+            return Ok(());
         }
-        let chat = &params["chat"];
-        let id = chat["id"].as_str()?;
-        let bank = match self.bank(&settings.bank, chat) {
+        let Some(id) = params["chat"]["id"].as_str() else {
+            return Ok(());
+        };
+        let bank = match self.turn_bank(&settings.bank, params) {
             Ok(bank) => bank,
             Err(why) => {
+                // It would be no better the next time.
                 eprintln!("turn not saved: {why}");
-                return None;
+                return Ok(());
             }
         };
         // Another agent's words must not be remembered as the user's.
@@ -235,53 +256,66 @@ impl Memory {
                 content.push_str(&format!("{who}: {words}\n\n"));
             }
         }
-        Some(Turn {
-            bank,
-            item: json!({
-                "content": content,
-                "context": context,
-                "document_id": format!("rma-chat-{id}"),
-                "update_mode": "append",
-            }),
-            operation: Uuid::new_v4().to_string(),
-        })
-    }
-
-    /// Blocks while the server is away, which keeps later turns in order.
-    pub fn save(&self, turn: Turn) -> Result<(), String> {
-        let mut pauses = RETRY_AFTER.iter();
-        loop {
-            let server = self.settings().server;
-            let saved = server.retain(&turn.bank, &turn.item, &turn.operation, SAVE_WAIT);
-            let Err(failure) = saved else {
-                return Ok(());
-            };
-            match pauses.next() {
-                Some(&seconds) if failure.may_pass() => {
-                    eprintln!(
-                        "turn not saved yet, trying again in {seconds} s: {}",
-                        failure.why
-                    );
-                    if self.pause(Duration::from_secs(seconds), &server) {
-                        pauses = RETRY_AFTER.iter();
-                    }
-                }
-                _ => return Err(failure.why),
+        let event = params["event"]["id"].as_str();
+        let timestamp = params["event"]["at"].as_u64();
+        let closed = Closed {
+            chat: id.to_string(),
+            turn: Turn {
+                turn: params["turn"].as_u64().unwrap_or(0),
+                at: timestamp.unwrap_or_else(now_ms),
+                // The event's own id, so one that is told twice is saved once.
+                operation: event.map_or_else(Uuid::new_v4, as_uuid).to_string(),
+                place: Place {
+                    server: settings.server.id(),
+                    bank,
+                },
+                content,
+                context: context.to_string(),
+                whole: true,
+            },
+            timestamp,
+        };
+        match self.queue.save_turn(&closed) {
+            Err(e) if event.is_some() => Err(format!("the turn can't be written down: {e}")),
+            Err(e) => {
+                eprintln!("a turn is only kept in memory until it is saved: {e}");
+                self.queue.save_turn_from_memory(&closed);
+                Ok(())
             }
+            Ok(()) => Ok(()),
         }
     }
 
-    /// Waits `time` out, or until the server settings are no longer `tried`:
-    /// a corrected address must not queue behind the wrong one.
-    fn pause(&self, time: Duration, tried: &Server) -> bool {
-        let until = Instant::now() + time;
-        while Instant::now() < until {
-            if self.settings().server != *tried {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        false
+    /// Ok once the deletion is safe on disk; the server hears of it from there.
+    pub fn chat_deleted(&self, params: &Value) -> Result<(), String> {
+        let chat = &params["chat"];
+        let Some(id) = chat["id"].as_str() else {
+            return Ok(());
+        };
+        let settings = self.settings();
+        let done = if settings.delete_with_chat {
+            // A chat from before its places were noted was saved here, if
+            // anywhere.
+            let bank = self.bank(&settings.bank, chat).ok();
+            let also = bank.map(|bank| Place {
+                server: settings.server.id(),
+                bank,
+            });
+            self.queue.delete_chat(id, also)
+        } else {
+            self.queue.forget_record(id)
+        };
+        done.map_err(|e| format!("the deletion can't be written down: {e}"))
+    }
+
+    pub fn chat_rewound(&self, params: &Value) -> Result<(), String> {
+        let (Some(id), Some(from)) = (params["chat"]["id"].as_str(), params["from_turn"].as_u64())
+        else {
+            return Ok(());
+        };
+        let at = params["event"]["at"].as_u64().unwrap_or_else(now_ms);
+        let done = self.queue.rewind_chat(id, from, at);
+        done.map_err(|e| format!("the rewind can't be written down: {e}"))
     }
 
     pub fn tool(&self, params: &Value) -> Result<String, String> {
@@ -312,12 +346,26 @@ impl Memory {
                 let bank = bank()?;
                 let item = json!({"content": content, "context": "noted by a coding agent"});
                 let operation = Uuid::new_v4().to_string();
-                settings
-                    .server
-                    .retain(&bank, &item, &operation, TOOL_WAIT)?;
-                Ok(format!(
-                    "Sent to memory bank {bank}; it can be recalled once the server has processed it."
-                ))
+                let place = Place {
+                    server: settings.server.id(),
+                    bank: bank.clone(),
+                };
+                match settings.server.retain(&bank, &item, &operation, TOOL_WAIT) {
+                    Ok(()) => {
+                        self.queue.watch(place, operation);
+                        Ok(format!(
+                            "Sent to memory bank {bank}; it can be recalled once the server has processed it."
+                        ))
+                    }
+                    Err(failure) if failure.may_pass() => {
+                        let kept = self.queue.send_later(place, item, operation);
+                        kept.map_err(|e| format!("{}; it can't be kept either: {e}", failure.why))?;
+                        Ok(format!(
+                            "The memory server can't take it now, so it is kept here and sent to memory bank {bank} later."
+                        ))
+                    }
+                    Err(failure) => Err(failure.why),
+                }
             }
             other => Err(format!("There is no Hindsight tool named {other}.")),
         }

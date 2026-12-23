@@ -76,7 +76,10 @@ impl Fake {
                         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
                     };
                     let reply = answer(&request);
-                    let _ = tx.send(request);
+                    // Looking after a save comes at its own time, between others.
+                    if !request.line.starts_with("GET ") || !request.line.contains("/operations/") {
+                        let _ = tx.send(request);
+                    }
                     std::thread::sleep(reply.delay);
                     let body = reply.body.to_string();
                     let _ = write!(
@@ -114,7 +117,13 @@ struct Plugin {
 
 impl Plugin {
     fn start(settings: Value) -> Self {
+        Plugin::start_in(settings, None)
+    }
+
+    /// With a folder of its own, as RMA gives it.
+    fn start_in(settings: Value, data: Option<&Path>) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_hindsight-plugin"))
+            .env_remove("OPENREMOTE_PLUGIN_DATA")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -145,9 +154,13 @@ impl Plugin {
         };
         let ready = plugin.call(
             "initialize",
-            json!({"protocol": 1, "settings": settings, "platform": "test"}),
+            json!({"protocol": 1, "settings": settings, "platform": "test",
+                "plugin": {"data": data}}),
         );
-        assert_eq!(ready, json!({"protocol": 1}));
+        assert_eq!(
+            ready,
+            json!({"protocol": 1, "accepts": ["redelivery", "shutdown"]})
+        );
         plugin
     }
 
@@ -156,6 +169,10 @@ impl Plugin {
     }
 
     fn call(&mut self, method: &str, params: Value) -> Value {
+        self.reply(method, params)["result"].clone()
+    }
+
+    fn reply(&mut self, method: &str, params: Value) -> Value {
         let id = self.next;
         self.next += 1;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
@@ -164,7 +181,7 @@ impl Plugin {
             .recv_timeout(Duration::from_secs(20))
             .expect("the plugin answers");
         assert_eq!(reply["id"], json!(id), "{reply}");
-        reply["result"].clone()
+        reply
     }
 
     fn tool(&mut self, name: &str, arguments: Value, chat: &Value) -> (bool, String) {
@@ -195,6 +212,7 @@ impl Plugin {
 impl Drop for Plugin {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -228,6 +246,54 @@ fn hindsight(request: &Request) -> Reply {
         ok(json!({"text": "Tabs, because they said so."}))
     } else {
         ok(json!({"success": true, "bank_id": "b", "items_count": 1, "async": true}))
+    }
+}
+
+const DAY_ONE: u64 = 1_766_500_000_000;
+
+/// Turn `n` as a newer RMA tells it, closed `n` seconds into the day.
+fn told(chat: &Value, n: u64, user: &str) -> Value {
+    let mut end = end_of(chat, user, "Done.");
+    end["turn"] = json!(n);
+    end["event"] = json!({"id": format!("0b0f3c1e-5b0e-4f5e-9a53-{n:012}"),
+        "at": DAY_ONE + n * 1_000, "attempt": 1});
+    end
+}
+
+fn event(second: u64) -> Value {
+    json!({"id": "5a2a4c0b-6f0a-4b0c-8a59-9f3b1e2d7c44", "at": DAY_ONE + second * 1_000, "attempt": 1})
+}
+
+fn answer(status: &'static str, body: Value) -> Reply {
+    Reply { status, ..ok(body) }
+}
+
+fn is_save(request: &Request) -> bool {
+    request.line.ends_with("/memories HTTP/1.1")
+}
+
+/// Everything under `dir`, as text.
+fn written(dir: &Path) -> String {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            text.push_str(&written(&path));
+        } else if path.extension().is_some_and(|e| e == "json") {
+            text.push_str(&std::fs::read_to_string(&path).unwrap());
+        }
+    }
+    text
+}
+
+/// The requests of one look at what the server is still doing to a document.
+fn looked(server: &Fake) {
+    for status in ["pending", "processing"] {
+        let line = server.next().line;
+        assert!(
+            line.starts_with("GET ") && line.contains(&format!("/operations?status={status}&")),
+            "{line}"
+        );
     }
 }
 
@@ -538,4 +604,297 @@ fn another_agents_words_are_not_saved_as_the_users() {
         "Agent \"Lead\": Count the files.\n\nAssistant: Twelve.\n\n"
     );
     assert_eq!(item["context"], "conversation between two coding agents");
+}
+
+#[test]
+fn turns_the_server_did_not_take_are_sent_after_a_restart_in_order() {
+    let up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let answers = up.clone();
+    let server = Fake::start(move |request| {
+        if answers.load(std::sync::atomic::Ordering::SeqCst) {
+            hindsight(request)
+        } else {
+            answer("503 Service Unavailable", json!({}))
+        }
+    });
+    let repo = repo("restart", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let settings = json!({"server_url": server.url, "api_key": KEY});
+    let mut p = Plugin::start_in(settings.clone(), Some(&data));
+    for (n, text) in [(1, "one"), (2, "two")] {
+        assert_eq!(p.call("chat/turn_end", told(&chat, n, text)), json!({}));
+    }
+    let operation = operation_of(&mut server.next());
+    assert_eq!(operation, told(&chat, 1, "one")["event"]["id"]);
+    drop(p);
+    let kept = written(&data);
+    assert!(kept.contains("User: one") && kept.contains("User: two"));
+    let address = server.url.strip_prefix("http://").unwrap();
+    assert!(!kept.contains(KEY) && !kept.contains(address), "{kept}");
+    // Tries from before the program was stopped.
+    while server.requests.try_recv().is_ok() {}
+
+    up.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut p = Plugin::start_in(settings, Some(&data));
+    let (mut first, mut second) = (server.next(), server.next());
+    assert_eq!(operation_of(&mut first), operation);
+    assert_eq!(
+        first.body["items"][0]["timestamp"],
+        "2025-12-23T14:26:41.000Z"
+    );
+    operation_of(&mut second);
+    assert!(second.body.to_string().contains("User: two"));
+
+    // Told again: it was saved already.
+    assert_eq!(p.call("chat/turn_end", told(&chat, 1, "one")), json!({}));
+    server.silent();
+}
+
+#[test]
+fn a_refused_save_waits_for_the_right_key() {
+    let server = Fake::start(|request| {
+        if request.authorization == Some(format!("Bearer {KEY}")) {
+            hindsight(request)
+        } else {
+            answer("401 Unauthorized", json!({"detail": "no"}))
+        }
+    });
+    let repo = repo("key", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    p.call("chat/turn_end", told(&chat, 1, "one"));
+    server.next();
+    p.logged("when the settings change");
+    server.silent();
+    p.send(json!({"jsonrpc": "2.0", "method": "settings/changed",
+        "params": {"settings": {"server_url": server.url, "api_key": KEY}}}));
+    assert!(server.next().body.to_string().contains("User: one"));
+}
+
+#[test]
+fn a_turn_that_cannot_be_written_down_is_asked_for_again() {
+    let server = Fake::start(hindsight);
+    let repo = repo("disk", "my shop");
+    let chat = chat(&repo);
+    let data = repo.parent().unwrap().join("data");
+    std::fs::write(&data, "a file where the folder should be").unwrap();
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    let reply = p.reply("chat/turn_end", told(&chat, 1, "one"));
+    assert_eq!(reply["error"]["code"], -32000, "{reply}");
+    server.silent();
+    // An older RMA does not ask again, so it is saved from memory.
+    let reply = p.reply("chat/turn_end", end_of(&chat, "two", "Done."));
+    assert_eq!(reply["result"], json!({}));
+    assert!(server.next().body.to_string().contains("User: two"));
+}
+
+#[test]
+fn a_save_that_fails_on_the_server_is_started_again() {
+    let server = Fake::start(|request| {
+        if request.line.starts_with("GET ") {
+            ok(json!({"status": "failed", "error_message": "no language model"}))
+        } else {
+            hindsight(request)
+        }
+    });
+    let repo = repo("failed", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    p.call("chat/turn_end", told(&chat, 1, "one"));
+    let operation = operation_of(&mut server.next());
+    assert_eq!(
+        server.next().line,
+        format!("POST {BANK}/operations/{operation}/retry HTTP/1.1")
+    );
+    p.logged("no language model");
+}
+
+#[test]
+fn a_deleted_chat_is_deleted_from_memory_after_what_was_on_its_way() {
+    let looks = std::sync::atomic::AtomicUsize::new(0);
+    let gone = std::sync::atomic::AtomicBool::new(false);
+    let server = Fake::start(move |request| {
+        let line = &request.line;
+        let order = std::sync::atomic::Ordering::SeqCst;
+        if is_save(request) {
+            answer("503 Service Unavailable", json!({}))
+        } else if line.contains("status=pending") {
+            let mine = json!({"id": "p1", "document_id": "rma-chat-c1"});
+            let other = json!({"id": "p2", "document_id": "rma-chat-c2"});
+            ok(match looks.fetch_add(1, order) {
+                0 => json!({"operations": [mine, other]}),
+                _ => json!({"operations": [other]}),
+            })
+        } else if line.contains("status=processing") {
+            let mine = json!({"id": "w1", "document_id": "rma-chat-c1"});
+            ok(match looks.load(order) {
+                1 => json!({"operations": [mine]}),
+                _ => json!({"operations": []}),
+            })
+        } else if line.contains("/documents/") && gone.swap(true, order) {
+            answer("404 Not Found", json!({"detail": "Document not found"}))
+        } else {
+            ok(json!({"success": true}))
+        }
+    });
+    let repo = repo("deleted", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    p.call("chat/turn_end", told(&chat, 1, "secret words"));
+    assert!(is_save(&server.next()));
+    let deleted = json!({"chat": chat, "deleted_at": DAY_ONE, "event": event(9)});
+    assert_eq!(p.call("chat/deleted", deleted), json!({}));
+    assert!(!written(&data).contains("secret words"));
+
+    let document = format!("DELETE {BANK}/documents/rma-chat-c1 HTTP/1.1");
+    looked(&server);
+    assert_eq!(
+        server.next().line,
+        format!("DELETE {BANK}/operations/p1 HTTP/1.1")
+    );
+    // The one being worked through is waited for.
+    looked(&server);
+    assert_eq!(server.next().line, document);
+    looked(&server);
+    assert_eq!(server.next().line, document);
+    server.silent();
+}
+
+#[test]
+fn memory_stays_when_the_user_wants_it_to_outlive_its_chat() {
+    let server = Fake::start(hindsight);
+    let repo = repo("outlive", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let settings = json!({"server_url": server.url, "delete_with_chat": false});
+    let mut p = Plugin::start_in(settings, Some(&data));
+    p.call("chat/turn_end", told(&chat, 1, "one"));
+    assert!(is_save(&server.next()));
+    let deleted = json!({"chat": chat, "deleted_at": DAY_ONE, "event": event(9)});
+    assert_eq!(p.call("chat/deleted", deleted), json!({}));
+    server.silent();
+    assert_eq!(std::fs::read_dir(data.join("chats")).unwrap().count(), 0);
+}
+
+/// A server with one document, gone once it was deleted.
+fn with_document(text: &'static str) -> Fake {
+    let gone = std::sync::atomic::AtomicBool::new(false);
+    Fake::start(move |request| {
+        if request.line.contains("/operations?") {
+            ok(json!({"operations": []}))
+        } else if request.line.starts_with("GET ") && request.line.contains("/documents/") {
+            ok(json!({"id": "rma-chat-c1", "original_text": text}))
+        } else if request.line.starts_with("DELETE ")
+            && gone.swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            answer("404 Not Found", json!({"detail": "Document not found"}))
+        } else {
+            hindsight(request)
+        }
+    })
+}
+
+#[test]
+fn a_chat_taken_back_is_saved_again_without_the_undone_turns() {
+    let server = with_document("");
+    let repo = repo("rewound", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    for (n, text) in [(1, "one"), (2, "two"), (3, "three")] {
+        p.call("chat/turn_end", told(&chat, n, text));
+        assert!(is_save(&server.next()));
+    }
+    let rewound = json!({"chat": chat, "from_turn": 3, "event": event(9)});
+    assert_eq!(p.call("chat/rewound", rewound.clone()), json!({}));
+    assert!(!written(&data).contains("three"));
+
+    let document = format!("DELETE {BANK}/documents/rma-chat-c1 HTTP/1.1");
+    looked(&server);
+    assert_eq!(server.next().line, document);
+    looked(&server);
+    assert_eq!(server.next().line, document);
+    let again = server.next();
+    assert!(is_save(&again));
+    let item = &again.body["items"][0];
+    assert_eq!(
+        item["content"],
+        "User: one\n\nAssistant: Done.\n\nUser: two\n\nAssistant: Done.\n\n"
+    );
+    assert_eq!(item["document_id"], "rma-chat-c1");
+    assert_eq!(p.call("chat/rewound", rewound), json!({}));
+    server.silent();
+}
+
+#[test]
+fn a_chat_older_than_the_plugins_notes_keeps_its_early_turns() {
+    let server = with_document(
+        "User: early\n\nAssistant: Yes.\n\n\nUser: five\n\nAssistant: Done.\n\n\nUser: six\n\nAssistant: Done.\n\n",
+    );
+    let repo = repo("older", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    for (n, text) in [(5, "five"), (6, "six")] {
+        p.call("chat/turn_end", told(&chat, n, text));
+        assert!(is_save(&server.next()));
+    }
+    let rewound = json!({"chat": chat, "from_turn": 6, "event": event(9)});
+    assert_eq!(p.call("chat/rewound", rewound), json!({}));
+
+    let document = format!("{BANK}/documents/rma-chat-c1 HTTP/1.1");
+    looked(&server);
+    assert_eq!(server.next().line, format!("GET {document}"));
+    for _ in 0..2 {
+        looked(&server);
+        assert_eq!(server.next().line, format!("DELETE {document}"));
+    }
+    let again = server.next();
+    assert_eq!(
+        again.body["items"][0]["content"],
+        "User: early\n\nAssistant: Yes.\n\n\nUser: five\n\nAssistant: Done.\n\n"
+    );
+    server.silent();
+}
+
+#[test]
+fn a_note_the_server_cannot_take_now_is_sent_later() {
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let server = Fake::start(move |request| {
+        if failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            hindsight(request)
+        } else {
+            answer("503 Service Unavailable", json!({}))
+        }
+    });
+    let repo = repo("note", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    let (failed, text) = p.tool("remember", json!({"content": "Deploy on Fridays."}), &chat);
+    assert!(!failed && text.contains("later"), "{text}");
+    let (mut first, mut again) = (server.next(), server.next());
+    assert_eq!(operation_of(&mut first), operation_of(&mut again));
+    assert_eq!(first.body, again.body);
+}
+
+#[test]
+fn a_shutdown_lets_the_save_under_way_finish_and_begins_no_other() {
+    let server = Fake::start(|request| Reply {
+        delay: Duration::from_secs(1),
+        ..hindsight(request)
+    });
+    let repo = repo("shutdown", "my shop");
+    let (chat, data) = (chat(&repo), repo.parent().unwrap().join("data"));
+    let mut p = Plugin::start_in(json!({"server_url": server.url}), Some(&data));
+    p.call("chat/turn_end", told(&chat, 1, "one"));
+    p.call("chat/turn_end", told(&chat, 2, "two"));
+    assert!(is_save(&server.next()));
+    let began = Instant::now();
+    let stop = json!({"reason": "exit", "grace_ms": 5_000, "delete_data": false});
+    assert_eq!(p.call("plugin/shutdown", stop), json!({}));
+    assert!(began.elapsed() < Duration::from_secs(4));
+    server.silent();
+    // The first is only looked after now, the second still has to be sent.
+    let mut queued = String::new();
+    for file in std::fs::read_dir(data.join("queue")).unwrap().flatten() {
+        queued.push_str(&std::fs::read_to_string(file.path()).unwrap());
+    }
+    assert!(!queued.contains("User: one") && queued.contains("User: two"));
 }
