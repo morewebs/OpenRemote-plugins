@@ -36,6 +36,11 @@ results cannot be changed:
 The `ctx_` tools, the reminders after a compaction and the refusal of very large
 reads work there too.
 
+In Grok, which cannot ask you before a tool runs, `ctx_execute`, `ctx_batch`,
+`ctx_index` and `ctx_purge` work only in the auto and bypass permission modes.
+Shortened output, `ctx_search` and the reminders work in every mode. An agent
+gets none of it if your own default Grok agent is one that RMA cannot add to.
+
 If anything goes wrong with it, the chat goes on as if the plugin were off.
 
 ## What it stores, sends and runs
