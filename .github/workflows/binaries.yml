@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [hindsight, worktrunk]
+        plugin: [context-mode, hindsight, worktrunk]
         platform: [windows-x64, linux-x64, macos]
         include:
           # Freebuff's driver is only verified on Windows.

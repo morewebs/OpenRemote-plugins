@@ -1,0 +1,112 @@
+//! RMA's Context Mode plugin: one program RMA starts and talks to over stdio
+//! (docs/plugins/protocol.md). It hands each of a chat's tool calls to Context
+//! Mode's own hook and server, unmodified in `engine/`, and gives RMA their
+//! answers. Whatever goes wrong, the chat goes on as if the plugin were off.
+
+mod engine;
+mod node;
+mod words;
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use engine::Engine;
+use node::Node;
+
+/// Within the time RMA gives all plugins over one call.
+const HOOK_TIME: Duration = Duration::from_secs(5);
+/// Nobody waits for a call that is only written down.
+const NOTE_TIME: Duration = Duration::from_secs(30);
+/// Calls waiting to be written down; more are dropped.
+const NOTE_QUEUE: usize = 256;
+/// How long a tool waits for Node when it is still on its way.
+const NODE_WAIT: Duration = Duration::from_secs(120);
+
+fn send(message: Value) {
+    let mut out = std::io::stdout().lock();
+    // A write that fails means RMA is gone; stdin closing ends us.
+    let _ = writeln!(out, "{message}");
+    let _ = out.flush();
+}
+
+fn answer(id: &Value, result: Value) {
+    send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+}
+
+/// What a hook gives RMA for one request.
+fn hook(method: &str, params: &Value, engine: &Engine, notes: &SyncSender<Value>) -> Value {
+    let Some(payload) = words::payload(method, params) else {
+        // A new conversation has nothing to ask, and still its opening words.
+        return words::reply(method, params, None);
+    };
+    // Context Mode leaves a short output as it is and only remembers the call.
+    if method == "chat/tool_end" && !words::may_change(params) {
+        let _ = notes.try_send(payload);
+        return json!({});
+    }
+    let reply = engine.hook(&payload, HOOK_TIME);
+    words::reply(method, params, reply.as_ref())
+}
+
+fn tool(params: &Value, engine: &Engine) -> Value {
+    let said = |text: &str| json!({"content": [{"type": "text", "text": text}], "isError": true});
+    match engine.tool(params, NODE_WAIT) {
+        Ok(result) => words::named(&result, words::app(params)),
+        Err(why) => said(&why),
+    }
+}
+
+fn main() {
+    // RMA starts a plugin in its own folder.
+    let root = std::env::current_dir().unwrap_or_default();
+    let data = std::env::var_os("OPENREMOTE_PLUGIN_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data"));
+    let node = Arc::new(Node::default());
+    let engine = Arc::new(Engine::new(root.join("engine"), data.clone(), node.clone()));
+    engine.clone().stop_idle_servers();
+
+    // One writer, so a chat's calls are remembered in order.
+    let (notes, writing) = sync_channel::<Value>(NOTE_QUEUE);
+    let writer = engine.clone();
+    std::thread::spawn(move || {
+        for payload in writing {
+            writer.hook(&payload, NOTE_TIME);
+        }
+    });
+
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+            eprintln!("ignored a line that is not JSON");
+            continue;
+        };
+        let method = message["method"].as_str().unwrap_or("").to_string();
+        let params = message["params"].take();
+        let Some(id) = message.get("id").cloned() else {
+            continue;
+        };
+        match method.as_str() {
+            "initialize" => {
+                node.clone().look(data.clone());
+                answer(&id, json!({"protocol": 1}));
+            }
+            "chat/session_start" | "chat/turn_start" | "chat/tool_start" | "chat/tool_end" => {
+                let (engine, notes) = (engine.clone(), notes.clone());
+                std::thread::spawn(move || answer(&id, hook(&method, &params, &engine, &notes)));
+            }
+            "tools/call" => {
+                let engine = engine.clone();
+                std::thread::spawn(move || answer(&id, tool(&params, &engine)));
+            }
+            other => send(json!({"jsonrpc": "2.0", "id": id,
+                    "error": {"code": -32601, "message": format!("no method {other}")}})),
+        }
+    }
+    // stdin closed: RMA is gone, and the servers end with their own stdin.
+}

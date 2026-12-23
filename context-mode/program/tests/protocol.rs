@@ -1,0 +1,167 @@
+//! The program as RMA runs it, with Context Mode's real engine. Needs Node
+//! 24.15 or later, which Context Mode itself runs on.
+
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+struct Plugin {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    folder: PathBuf,
+}
+
+impl Plugin {
+    fn start(name: &str) -> Self {
+        let folder = std::env::temp_dir().join(format!("ctx-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("project")).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_context-mode-plugin"))
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+            .env("OPENREMOTE_PLUGIN_DATA", folder.join("data"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut plugin = Self {
+            stdin: child.stdin.take().unwrap(),
+            stdout: BufReader::new(child.stdout.take().unwrap()),
+            child,
+            folder,
+        };
+        assert_eq!(plugin.ask("initialize", json!({}))["protocol"], 1);
+        plugin
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        let ask = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        writeln!(self.stdin, "{ask}").unwrap();
+        let mut line = String::new();
+        self.stdout.read_line(&mut line).unwrap();
+        serde_json::from_str::<Value>(&line).unwrap()["result"].take()
+    }
+
+    fn chat(&self) -> Value {
+        json!({"id": "chat-1", "workspace": self.folder.join("project"), "harness": "codex"})
+    }
+
+    fn tool(&mut self, name: &str, arguments: Value) -> String {
+        let chat = self.chat();
+        let params = json!({"name": name, "arguments": arguments, "chat": chat});
+        let result = self.ask("tools/call", params);
+        assert_eq!(result["isError"], false, "{result}");
+        result["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    fn after(&mut self, kind: &str, input: Value, output: &str) -> Value {
+        let chat = self.chat();
+        let tool = json!({"name": "some_tool", "kind": kind, "input": input});
+        self.ask(
+            "chat/tool_end",
+            json!({"chat": chat, "turn": 0, "call": "c1", "tool": tool, "output": output,
+                   "is_error": false, "can_replace": true}),
+        )
+    }
+}
+
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn long_log() -> String {
+    let mut log: String = (0..900).map(|i| format!("ok {i} - passes\n")).collect();
+    log.push_str("FAIL the parser drops the last row\n");
+    log
+}
+
+#[test]
+fn a_long_output_is_cut_and_the_rest_can_be_found() {
+    let mut plugin = Plugin::start("long");
+    // The tool waits for Node to be found, so the hook after it has one.
+    assert_eq!(
+        plugin
+            .tool(
+                "ctx_execute",
+                json!({"language": "javascript", "code": "console.log(6 * 7)"})
+            )
+            .trim(),
+        "42"
+    );
+    let log = long_log();
+    let reply = plugin.after("shell", json!({"command": "npm test"}), &log);
+    let left = reply["output"].as_str().expect("a shorter output");
+    assert!(left.len() < 600, "{left}");
+    assert!(left.contains("FAIL the parser"), "{left}");
+    assert!(
+        left.contains("mcp__openremote__context_mode__ctx_search"),
+        "{left}"
+    );
+    assert!(!left.contains("search.mjs"), "{left}");
+    let found = plugin.tool("ctx_search", json!({"queries": ["ok 512"]}));
+    assert!(found.contains("ok 512"), "{found}");
+
+    // A short one stays whole.
+    let short = plugin.after("shell", json!({"command": "ls"}), "a.txt");
+    assert_eq!(short, json!({}));
+}
+
+#[test]
+fn a_big_file_is_not_read_whole_and_a_compacted_chat_is_reminded() {
+    let mut plugin = Plugin::start("big");
+    plugin.tool("ctx_stats", json!({}));
+    let file = plugin.folder.join("project").join("big.log");
+    std::fs::write(&file, long_log().repeat(12)).unwrap();
+    let chat = plugin.chat();
+    let read = |input: Value| {
+        json!({"chat": chat, "turn": 0, "call": "c1",
+               "tool": {"name": "read_file", "kind": "read", "input": input}})
+    };
+    let whole = plugin.ask("chat/tool_start", read(json!({"path": file})));
+    let why = whole["deny"].as_str().expect("a reason");
+    assert!(
+        why.contains("mcp__openremote__context_mode__ctx_execute"),
+        "{why}"
+    );
+    let some = json!({"path": file, "offset": 1, "limit": 20});
+    assert_eq!(plugin.ask("chat/tool_start", read(some)), json!({}));
+
+    let said = plugin.ask(
+        "chat/turn_start",
+        json!({"chat": chat, "turn": 0, "text": "fix the parser", "origin": null}),
+    );
+    assert!(said.is_object());
+    let start = Instant::now();
+    loop {
+        let back = plugin.ask(
+            "chat/session_start",
+            json!({"chat": chat, "source": "compact"}),
+        );
+        let context = back["context"].as_str().unwrap();
+        assert!(context.contains("ctx_execute"), "{context}");
+        // The message is written down after its answer.
+        if context.contains("fix the parser") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{context}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_new_chat_is_told_about_the_tools() {
+    let mut plugin = Plugin::start("new");
+    let chat = plugin.chat();
+    let said = plugin.ask(
+        "chat/session_start",
+        json!({"chat": chat, "source": "startup"}),
+    );
+    let context = said["context"].as_str().unwrap_or_default();
+    assert!(context.contains("ctx_execute"), "{said}");
+}

@@ -10,13 +10,14 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 
 - `.claude-plugin/marketplace.json` is the single index read by RMA's Discover view (`metadata.openremote` carries RMA-specific `runtime`, `powers`, and optional `icon`).
 - Every listed plugin's `name`, `version`, `runtime`, and `powers` in `marketplace.json` MUST match its folder's `openremote.json` verbatim (explicitly declare implied powers like `run_programs` and `agent_tools` in both files so catalog and manifest never drift).
-- `requires` (top level of `openremote.json`, `metadata.openremote.requires` in the catalog) lists what the plugin needs from the host; both MUST match. Known words: `turn_hooks`, `harness_icon`. A host refuses a word it does not know, so a purely cosmetic feature such as a harness `icon` is not listed.
+- `requires` (top level of `openremote.json`, `metadata.openremote.requires` in the catalog) lists what the plugin needs from the host; both MUST match. Known words: `turn_hooks`, `tool_hooks`, `harness_icon`. A host refuses a word it does not know, so a purely cosmetic feature such as a harness `icon` is not listed.
 - A plugin whose shipped files change MUST get a new version. Shipped is everything in its folder except `program/`, `driver/`, `spike/`, `*.md`, `LICENSE`, `build.sh` and `.gitignore`.
 - When a plugin also includes `<plugin>/.claude-plugin/plugin.json`, its `name`, `version`, and `homepage` MUST match `marketplace.json`.
 - Valid powers: `run_programs`, `read_chats`, `agent_tools`, `network`, `microphone`. Do not widen powers without updating tests and documenting why.
 
 ## Plugins and crates
 
+- `context-mode/` - Process tool and tool hook plugin that runs Context Mode; standalone Rust crate at `context-mode/program/`. `context-mode/engine/` holds Context Mode's released files, byte for byte (see its README before updating them). It is not in the catalog yet: list it with its first CI-built programs, once an RMA with `tool_hooks` is released.
 - `dictation/` — JavaScript composer plugin (`dictation.js`, `openremote.json`).
 - `freebuff/` — Process harness plugin; Rust driver crate at `freebuff/driver/`.
 - `hindsight/` - Process tool and turn hook plugin for Hindsight memory, not listed until a stable RMA has turn hooks; standalone Rust crate at `hindsight/program/`.
@@ -31,6 +32,7 @@ node --test scripts/*.test.mjs
 node scripts/check-catalog.mjs   # compares with origin/master, or CATALOG_BASE
 
 # Rust crates (each is its own workspace)
+(cd context-mode/program && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)   # needs Node 24.15 or later
 (cd freebuff/driver && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 (cd hindsight/program && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
 (cd worktrunk/program && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)

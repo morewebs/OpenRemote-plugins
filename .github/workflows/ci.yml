@@ -39,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-        crate: [freebuff/driver, hindsight/program, worktrunk/program]
+        crate: [context-mode/program, freebuff/driver, hindsight/program, worktrunk/program]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -52,6 +52,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ matrix.crate }}
+      # Context Mode itself runs on Node, and its tests run the real thing.
+      - if: matrix.crate == 'context-mode/program'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

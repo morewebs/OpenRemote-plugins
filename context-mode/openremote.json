@@ -1,0 +1,245 @@
+{
+  "api": 1,
+  "name": "context-mode",
+  "version": "0.1.0",
+  "description": "Longer chats that cost less: big logs, files and web pages stay out of the agent's context, and it picks up where it left off after a compaction.",
+  "runtime": "process",
+  "requires": [
+    "tool_hooks"
+  ],
+  "entry": {
+    "command": "bin/context-mode-plugin",
+    "windows": {
+      "command": "bin/windows-x64/context-mode-plugin.exe"
+    },
+    "linux": {
+      "command": "bin/linux-x64/context-mode-plugin"
+    },
+    "macos": {
+      "command": "bin/macos/context-mode-plugin"
+    }
+  },
+  "powers": [
+    "run_programs",
+    "read_chats",
+    "agent_tools",
+    "network"
+  ],
+  "contributes": {
+    "hooks": [
+      "session_start",
+      "turn_start",
+      "tool_start",
+      "tool_end"
+    ],
+    "tools": [
+      {
+        "name": "ctx_execute",
+        "description": "Example: `ctx_execute({language:\"shell\",code:\"git log --oneline -5\"})`. Required: language, code.\nWrite code that prints only the answer, not the raw data. Runs code on the host as the user, in the project directory (shell, powershell, javascript, typescript, python, or another runtime on PATH); only what the code prints comes back. For a large file, set `file` to its local path: the code gets it in the CTX_FILE environment variable. Set `intent` when output may be large: the matching sections come back and the full output is indexed for ctx_search. `timeoutMs` defaults to and caps at 600000; then the whole process tree is killed.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "language": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "shell",
+                    "powershell",
+                    "javascript",
+                    "typescript",
+                    "python"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "file": {
+              "type": "string"
+            },
+            "intent": {
+              "type": "string"
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 600000
+            },
+            "background": {
+              "type": "boolean"
+            },
+            "summary": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "language",
+            "code"
+          ],
+          "additionalProperties": false
+        },
+        "timeout_secs": 600
+      },
+      {
+        "name": "ctx_batch",
+        "description": "Example: `ctx_batch({commands:[\"git log --oneline -5\"],queries:[\"recent changes\"]})`. Required: commands, queries.\nRuns several shell commands, then answers several search queries over their combined output, in one call. Use it to collect facts from more than one command at once, for example test results plus recent commits, when you need specific answers rather than the full text. Returns the matching sections and a one-line footer.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "commands": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "queries": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "required": [
+            "commands",
+            "queries"
+          ],
+          "additionalProperties": false
+        },
+        "timeout_secs": 600
+      },
+      {
+        "name": "ctx_index",
+        "description": "Example: `ctx_index({path:\"docs/api.md\"})`. Required: one of path, content, url.\nStores content so it can be searched later: a local file or folder (nested .gitignore files are respected), raw text, or a URL, which is fetched and converted to Markdown. Use it for documentation or large files you will query more than once, then use ctx_search instead of reading the content again. Returns the source label and how many chunks were stored.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "content": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "timeout_secs": 300
+      },
+      {
+        "name": "ctx_search",
+        "description": "Example: `ctx_search({queries:[\"auth middleware\"]})`. Required: queries.\nSearches content stored with ctx_index and earlier sandbox output in this project. Memory files such as AGENTS.md are searched too. Pass several queries in one call. By default it searches the current worktree; set `scope` to `project` for all worktrees or `session` for this session only. Results from the current session rank first, then by relevance, ranked with measurably better recall than plain keyword search. Set `sort` to `timeline` for oldest-first order across this session, prior sessions and memory, paged with `after`; `offset` is for relevance order only. Set `source` to `decision` to search only rows where the user answered a question. Every hit names its source. Set `source` with queries `[\"\"]` to read that source whole, in order, a full page per call; `More:` gives the next `offset`. When nothing matches, the reply states the scope and how many sources are indexed.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "queries": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "session",
+                "worktree",
+                "project"
+              ]
+            },
+            "source": {
+              "type": "string"
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "sort": {
+              "type": "string",
+              "enum": [
+                "relevance",
+                "timeline"
+              ]
+            },
+            "after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "queries"
+          ],
+          "additionalProperties": false
+        },
+        "read_only": true,
+        "timeout_secs": 60
+      },
+      {
+        "name": "ctx_resume",
+        "description": "Example: `ctx_resume({})`. Required: none.\nReturns a summary of up to 2 KB for this session: the last task and user request, files changed, open errors, and search terms for ctx_search. A large row is shown as a pointer line instead of its full text; call `ctx_resume(seq: N)` with that line's number to read the full row. Call it with no `seq` to get the state block on demand. Use it after the conversation was compacted or resumed, before you repeat earlier work.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "seq": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "additionalProperties": false
+        },
+        "read_only": true,
+        "timeout_secs": 60
+      },
+      {
+        "name": "ctx_stats",
+        "description": "Example: `ctx_stats({})`. Required: none.\nReports the bytes context-mode kept out of the chat: a text report (bars, per tool, per agent) and a Markdown table. Show the text block to the user unchanged, in a code block. Use it when the user asks what it saved.",
+        "input_schema": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        },
+        "read_only": true,
+        "timeout_secs": 60
+      },
+      {
+        "name": "ctx_purge",
+        "description": "Example: `ctx_purge({source:\"old-docs\"})`. Required: one of session, source, project.\nDeletes stored data: one session, one indexed source, or everything stored for this project. This cannot be undone. Use it only when the user asks to forget or reset data.",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "project": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "timeout_secs": 60
+      }
+    ]
+  }
+}

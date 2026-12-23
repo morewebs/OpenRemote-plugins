@@ -1,0 +1,22 @@
+[package]
+name = "context-mode-plugin"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Connects Context Mode to RMA: large tool output stays out of an agent's context"
+
+[[bin]]
+name = "context-mode-plugin"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+ureq = { version = "3", features = ["platform-verifier"] }
+
+[profile.release]
+strip = true
+
+# Its own workspace: the plugin builds on its own, apart from the daemon.
+[workspace]
