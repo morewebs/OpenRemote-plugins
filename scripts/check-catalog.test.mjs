@@ -2,7 +2,7 @@
 // in the temp folder and runs the real script against it.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -80,6 +80,8 @@ function good() {
   r.write("demo/bin/windows-x64/SOURCE", `${tree}\n`);
   r.write("demo/bin/linux-x64/demo", "binary");
   r.write("demo/bin/linux-x64/SOURCE", `${tree}\n`);
+  // On disk as well as in git, or a later "git add" on Linux takes the mark off again.
+  chmodSync(join(r.root, "demo/bin/linux-x64/demo"), 0o755);
   r.git("add", "-A");
   r.git("update-index", "--chmod=+x", "demo/bin/linux-x64/demo");
   r.git("commit", "-q", "-m", "binaries");
