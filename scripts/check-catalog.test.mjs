@@ -230,8 +230,8 @@ test("an entry with a min_version is listed apart and matches its manifest", () 
     const demo = plugins[0];
     if (inCatalog) demo.metadata.openremote.min_version = inCatalog;
     // The older list may not be empty, so another plugin holds it.
-    const spare = { ...demo, name: "spare", source: "./spare", metadata: { openremote: { runtime: "content" } } };
-    r.write("spare/openremote.json", { api: 1, name: "spare", version: "1.1.0", runtime: "content" });
+    const spare = { ...demo, name: "spare", source: "./spare", metadata: { openremote: { runtime: "content", powers: [] } } };
+    r.write("spare/openremote.json", { api: 1, name: "spare", version: "1.1.0", runtime: "content", powers: [] });
     r.write(".claude-plugin/marketplace.json", { ...rest, plugins: [spare], [list]: list === "plugins" ? [spare, demo] : [demo] });
     r.write("demo/openremote.json", { ...manifest(), version: "1.1.0", min_version: inManifest });
     r.commit();
