@@ -854,7 +854,9 @@ impl State {
                 eprintln!("{what}: {why}");
                 self.store(seq, job, REFUSED);
             }
-            Some(300..=399 | 401..=405) => self.refused(seq, job, &why),
+            // A good status with an answer that is not Hindsight's counts too:
+            // something else lives at that address.
+            Some(200..=399 | 401..=405) => self.refused(seq, job, &why),
             Some(_) if !server.speaks_http() => self.refused(seq, job, &why),
             Some(status) if passes || job.forget.is_some() => {
                 // The server being away is no fault of this turn.
@@ -1160,6 +1162,7 @@ mod tests {
         Server {
             url: url.into(),
             key: Some("sk-secret".into()),
+            known_as: None,
         }
     }
 

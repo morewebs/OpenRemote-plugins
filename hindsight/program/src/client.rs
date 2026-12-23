@@ -44,6 +44,9 @@ impl From<Failure> for String {
 pub struct Server {
     pub url: String,
     pub key: Option<String>,
+    /// The id of a server whose address can change, such as one this plugin
+    /// runs: what is queued for it must not be stranded by a new port.
+    pub known_as: Option<String>,
 }
 
 /// A save the server has not finished working through.
@@ -68,6 +71,9 @@ enum Method<'a> {
 impl Server {
     /// Names this server in files without giving its address away.
     pub fn id(&self) -> String {
+        if let Some(id) = &self.known_as {
+            return id.clone();
+        }
         let (scheme, rest) = self.url.split_once("://").unwrap_or(("", &self.url));
         let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
         let host = host.rsplit('@').next().unwrap_or(host);
@@ -349,10 +355,13 @@ mod tests {
 
     #[test]
     fn a_server_is_the_same_however_its_address_is_written() {
-        let id = |url: &str| {
-            let url = url.into();
-            Server { url, key: None }.id()
+        let at = |url: &str, known_as: Option<&str>| Server {
+            url: url.into(),
+            key: None,
+            known_as: known_as.map(str::to_string),
         };
+        let id = |url: &str| at(url, None).id();
+        assert_eq!(at("http://127.0.0.1:1", Some("x")).id(), "x");
         let plain = id("https://memory.example/api");
         for same in [
             "HTTPS://Memory.Example/api/",
@@ -380,7 +389,11 @@ mod tests {
             std::io::Read::read_exact(&mut stream, &mut first).unwrap();
             first[0]
         });
-        let server = Server { url, key: None };
+        let server = Server {
+            url,
+            key: None,
+            known_as: None,
+        };
         assert!(server.reflect("b", "q", Duration::from_secs(5)).is_err());
         // 0x16 opens a TLS handshake.
         assert_eq!(hello.join().unwrap(), 0x16);
@@ -391,6 +404,7 @@ mod tests {
         let server = Server {
             url: "ftp://example".into(),
             key: Some("sk-secret".into()),
+            known_as: None,
         };
         assert_eq!(server.redact("bad sk-secret here"), "bad [API key] here");
         assert!(server.reflect("b", "q", Duration::from_secs(1)).is_err());

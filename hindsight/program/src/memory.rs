@@ -57,6 +57,7 @@ impl Settings {
             server: Server {
                 url: text("server_url").unwrap_or_else(|| DEFAULT_URL.into()),
                 key: text("api_key"),
+                known_as: None,
             },
             bank: text("bank").unwrap_or_else(|| DEFAULT_BANK.into()),
             recall: values["recall"].as_bool().unwrap_or(true),
