@@ -1,6 +1,6 @@
 # RMA-plugins
 
-Official plugin catalog for [RMA](https://github.com/morewebs/RMA) (repository `morewebs/OpenRemote-plugins`). Each plugin lives in its own top-level folder and is listed in `.claude-plugin/marketplace.json`, once every RMA release people run can install it or says why not. A folder left out of the catalog is still held to the release checks.
+Official plugin catalog for [RMA](https://github.com/morewebs/RMA) (repository `morewebs/OpenRemote-plugins`). Each plugin lives in its own top-level folder and is listed in `.claude-plugin/marketplace.json`. A folder left out of the catalog is still held to the release checks.
 
 ## When the plugin SDK falls short
 
@@ -11,6 +11,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 - `.claude-plugin/marketplace.json` is the single index read by RMA's Discover view (`metadata.openremote` carries RMA-specific `runtime`, `powers`, and optional `icon`).
 - Every listed plugin's `name`, `version`, `runtime`, and `powers` in `marketplace.json` MUST match its folder's `openremote.json` verbatim (explicitly declare implied powers like `run_programs` and `agent_tools` in both files so catalog and manifest never drift).
 - `requires` (top level of `openremote.json`, `metadata.openremote.requires` in the catalog) lists what the plugin needs from the host; both MUST match. Known words: `turn_hooks`, `tool_hooks`, `harness_icon`, `chat_deleted`, `turn_kinds`, `plugin_setup`, `wasm_hooks`, `js_hooks`, `network_hosts`. A host refuses a word it does not know, so a purely cosmetic feature such as a harness `icon` is not listed.
+- `min_version` (top level of `openremote.json`, `metadata.openremote.min_version` in the catalog) is the oldest RMA a plugin works in; both MUST match. Its entry goes in `newer_plugins`, not `plugins`: RMA up to 0.6.21 reads `plugins` only and so never shows it, and a later RMA leaves out what it is too old for. This is how to publish a plugin before everyone can run it.
 - A plugin whose shipped files change MUST get a new version. Shipped is everything in its folder except `program/`, `driver/`, `spike/`, `*.md`, `LICENSE`, `build.sh` and `.gitignore`.
 - When a plugin also includes `<plugin>/.claude-plugin/plugin.json`, its `name`, `version`, and `homepage` MUST match `marketplace.json`.
 - Valid powers: `run_programs`, `read_chats`, `agent_tools`, `network`, `microphone`. Do not widen powers without updating tests and documenting why.
@@ -20,7 +21,7 @@ We adapt to use cases; we don't adapt use cases to ourselves. If a plugin hits a
 - `context-mode/` - Process tool and tool hook plugin that runs Context Mode; standalone Rust crate at `context-mode/program/`. `context-mode/engine/` holds Context Mode's released files, byte for byte (see its README before updating them). It needs RMA 0.6.21, the first release with `tool_hooks`.
 - `dictation/` — JavaScript composer plugin (`dictation.js`, `openremote.json`).
 - `freebuff/` — Process harness plugin; Rust driver crate at `freebuff/driver/`.
-- `hindsight/` - Process tool and turn hook plugin for Hindsight memory, not listed until a stable RMA has turn hooks; standalone Rust crate at `hindsight/program/`.
+- `hindsight/` - Process tool and turn hook plugin for Hindsight memory, listed under `newer_plugins`; standalone Rust crate at `hindsight/program/`.
 - `worktrunk/` — Process tool & view plugin; standalone Rust crate at `worktrunk/program/` plus UI pages in `worktrunk/ui/`.
 
 ## Verification

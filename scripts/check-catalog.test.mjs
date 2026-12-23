@@ -223,6 +223,27 @@ test("catalog requires must match the manifest and be known", () => {
   passes(r.check(r.base));
 });
 
+test("an entry with a min_version is listed apart and matches its manifest", () => {
+  const listed = (list, inCatalog, inManifest) => {
+    const r = good();
+    const { plugins, ...rest } = catalog("1.1.0");
+    const demo = plugins[0];
+    if (inCatalog) demo.metadata.openremote.min_version = inCatalog;
+    // The older list may not be empty, so another plugin holds it.
+    const spare = { ...demo, name: "spare", source: "./spare", metadata: { openremote: { runtime: "content", powers: [] } } };
+    r.write("spare/openremote.json", { api: 1, name: "spare", version: "1.1.0", runtime: "content", powers: [] });
+    r.write(".claude-plugin/marketplace.json", { ...rest, plugins: [spare], [list]: list === "plugins" ? [spare, demo] : [demo] });
+    r.write("demo/openremote.json", { ...manifest(), version: "1.1.0", min_version: inManifest });
+    r.commit();
+    return r.check(r.base);
+  };
+  passes(listed("newer_plugins", "0.6.22", "0.6.22"));
+  failsWith(listed("plugins", "0.6.22", "0.6.22"), /belongs in newer_plugins/);
+  failsWith(listed("newer_plugins", undefined, undefined), /belongs in newer_plugins/);
+  failsWith(listed("newer_plugins", "0.6.22", "0.6.23"), /min_version 0\.6\.22 !== openremote\.json min_version 0\.6\.23/);
+  failsWith(listed("newer_plugins", "0.6", "0.6"), /is not an RMA version/);
+});
+
 test("a folder left out of the catalog is still checked", () => {
   const r = good();
   r.write("spare/openremote.json", { ...manifest(), name: "spare", requires: ["teleport"] });
