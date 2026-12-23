@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "hindsight",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Memory across chats through Hindsight: agents recall what was said about a project in earlier chats, and each conversation is saved to the project's memory bank.",
   "runtime": "process",
   "entry": {
@@ -11,6 +11,7 @@
     "linux": { "command": "bin/linux-x64/hindsight-plugin" }
   },
   "powers": ["run_programs", "read_chats", "agent_tools", "network"],
+  "min_version": "0.6.21",
   "requires": ["turn_hooks"],
   "contributes": {
     "hooks": ["turn_start", "turn_end"],

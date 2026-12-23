@@ -80,8 +80,18 @@ if (catalog) {
     fail("marketplace.json: plugins must be a non-empty array");
   } else {
     const seenNames = new Set();
-    for (const [idx, entry] of catalog.plugins.entries()) {
-      const label = `marketplace.json plugins[${idx}] (${entry?.name ?? "unnamed"})`;
+    // RMA up to 0.6.21 reads "plugins" only, so what needs a later one is
+    // listed apart, where those never show it.
+    const newer = catalog.newer_plugins ?? [];
+    if (!Array.isArray(newer)) fail("marketplace.json: newer_plugins must be an array");
+    const lists = { plugins: catalog.plugins, newer_plugins: Array.isArray(newer) ? newer : [] };
+    const entries = Object.entries(lists).flatMap(([list, all]) => all.map((entry, idx) => [list, idx, entry]));
+    for (const [list, idx, entry] of entries) {
+      const label = `marketplace.json ${list}[${idx}] (${entry?.name ?? "unnamed"})`;
+      const hasMin = entry?.metadata?.openremote?.min_version !== undefined;
+      if (hasMin !== (list === "newer_plugins")) {
+        fail(`${label}: an entry belongs in newer_plugins when, and only when, it has a min_version`);
+      }
       if (typeof entry?.name !== "string" || !entry.name.trim()) {
         fail(`${label}: missing plugin name`);
         continue;
@@ -199,7 +209,7 @@ for (const dir of readdirSync(ROOT, { withFileTypes: true })) {
       fail(`${dir.name}/.claude-plugin/plugin.json: version "${version}" !== openremote.json version "${manifest.version}"`);
     }
   }
-  const entry = { name: manifest.name, metadata: { openremote: { requires: manifest.requires } } };
+  const entry = { name: manifest.name, metadata: { openremote: { requires: manifest.requires, min_version: manifest.min_version } } };
   plugins.push({ entry, manifest, folder: dir.name });
 }
 
@@ -213,4 +223,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`Catalog check passed: ${catalog.plugins.length} plugins verified against manifests.`);
+console.log(`Catalog check passed: ${catalog.plugins.length + (catalog.newer_plugins?.length ?? 0)} plugins verified against manifests.`);

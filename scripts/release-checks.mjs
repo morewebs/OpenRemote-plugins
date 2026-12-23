@@ -89,7 +89,7 @@ function json(text) {
 /** A plugin's folder and version at a commit, found by its name in that catalog. */
 function released(root, commit, name, folder) {
   const catalog = json(git(root, "show", `${commit}:.claude-plugin/marketplace.json`) ?? "");
-  const source = catalog?.plugins?.find?.((entry) => entry?.name === name)?.source;
+  const source = [catalog?.newer_plugins, catalog?.plugins].flat().find((entry) => entry?.name === name)?.source;
   const at = typeof source === "string" ? posix.normalize(source).replace(/\/$/, "") : folder;
   const manifest = json(git(root, "show", `${commit}:${at}/openremote.json`) ?? "");
   return manifest && { folder: at, version: manifest.version };
@@ -181,6 +181,17 @@ function requiresList(value, label, fail) {
   return [...new Set(value)].sort();
 }
 
+function checkMinVersion(entry, manifest, fail) {
+  const listed = entry.metadata?.openremote?.min_version;
+  const asked = manifest.min_version;
+  if (asked !== undefined && !/^\d+\.\d+\.\d+$/.test(asked)) {
+    fail(`${entry.name}/openremote.json: min_version ${JSON.stringify(asked)} is not an RMA version such as 0.6.22`);
+  }
+  if (listed !== asked) {
+    fail(`marketplace.json ${entry.name}: min_version ${listed ?? "(none)"} !== openremote.json min_version ${asked ?? "(none)"}`);
+  }
+}
+
 function checkRequires(entry, manifest, fail) {
   const listed = requiresList(entry.metadata?.openremote?.requires, `marketplace.json ${entry.name}`, fail);
   const asked = requiresList(manifest.requires, `${entry.name}/openremote.json`, fail);
@@ -223,6 +234,7 @@ export function checkReleases(root, plugins, givenBase, fail, note) {
   const base = baseCommit(root, givenBase, fail, note);
   for (const { entry, manifest, folder } of plugins) {
     if (base) checkVersion(root, entry.name, folder, manifest.version, base, fail);
+    checkMinVersion(entry, manifest, fail);
     checkRequires(entry, manifest, fail);
     checkBinaries(root, folder, files, fail);
     checkNamedFiles(folder, manifest, files, fail);
