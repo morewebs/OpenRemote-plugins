@@ -1,7 +1,7 @@
 {
   "api": 1,
   "name": "freebuff",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "The Freebuff coding agent. Windows only; sign in once with freebuff login in a terminal.",
   "runtime": "process",
   "powers": ["run_programs", "network"],
@@ -30,6 +30,14 @@
     ],
     "default_model": "DeepSeek V4.1 Flash 10/17 • high",
     "models_file": "models.json",
-    "settings": "live"
+    "settings": "live",
+    "accounts": {
+      "home_env": "FREEBUFF_CONFIG_DIR",
+      "remove_env": ["CODEBUFF_API_KEY"],
+      "login": ["--login"],
+      "status": ["--status"],
+      "logout": ["--logout"],
+      "sign_in": "page"
+    }
   }
 }

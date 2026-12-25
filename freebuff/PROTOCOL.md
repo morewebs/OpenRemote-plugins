@@ -25,7 +25,7 @@ refused.
 The driver is a console-less child. It must not open a window, and it must not
 read the daemon's own secrets: it inherits the user's environment, nothing more.
 
-## 2. Three modes
+## 2. Modes
 
 ### `--probe`
 
@@ -88,6 +88,26 @@ Rules this mode keeps:
 * A failed write of `models.json` is not a failure of the answer: the daemon
   falls back to the manifest's shipped list when the file is missing or
   unreadable.
+
+### `--login`, `--status`, `--logout`
+
+The commands of the manifest's `accounts`. RMA gives each account it adds a
+private folder, names it in `FREEBUFF_CONFIG_DIR` for these commands and for
+every chat on the account, and removes `CODEBUFF_API_KEY` there. Freebuff reads
+the same variable, so its sign-in, settings and chats stay in that folder.
+Without the variable the commands refuse: they never touch the sign-in the
+person already has.
+
+* `--login` runs `freebuff login`, which prints the address of its page and
+  waits for the sign-in there. Exit 0 when it worked. A new account first gets a
+  copy of the person's `settings.json`, without the connection to a model key of
+  their own.
+* `--status` prints one JSON line, `{"identity":"<id>","signed_in":true}`, read
+  from the profile in `credentials.json`. The token is never read. A profile
+  that cannot be read is exit 1, not "signed out".
+* `--logout` deletes the account's item from Windows Credential Manager without
+  reading it, and `credentials.json`. The chats stay. Exit 0 also when there was
+  no sign-in. The token is not revoked at Freebuff.
 
 ### Session mode
 

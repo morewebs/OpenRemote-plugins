@@ -428,8 +428,12 @@ pub(crate) fn typing_is_safe(screen: &Screen) -> Result<(), String> {
 /// console's list; only `--catalog`, which walks the whole list, rewrites the
 /// file outright. Best effort by design: the daemon falls back to the
 /// manifest's model list when the file is missing, and a cache write must
-/// never fail a chat.
+/// never fail a chat. An added account's plan can offer other models, so its
+/// chats leave the list alone.
 pub fn write_models(picker: &picker::Picker) {
+    if probe::account_dir().is_some() {
+        return;
+    }
     let fresh = Catalog::from_picker(picker, now_millis());
     let merged = fold_into_previous(fresh, read_previous());
     let _ = std::fs::write(MODELS_FILE, merged.to_line());

@@ -203,6 +203,12 @@ fn var_is_set(key: &str) -> bool {
 /// Inherit environment variables from the parent process into `CommandBuilder`,
 /// ensuring proxy variables are propagated and auto-detecting a local proxy if needed.
 pub fn configure_command_env(builder: &mut CommandBuilder) {
+    // 0. The builder starts with the variables saved in Windows, which can hold
+    // an API key that RMA removed for an added account.
+    if crate::probe::account_dir().is_some() {
+        builder.env_clear();
+    }
+
     // 1. Inherit all environment variables from parent process.
     for (key, val) in std::env::vars() {
         builder.env(key, val);
@@ -225,8 +231,18 @@ pub fn configure_command_env(builder: &mut CommandBuilder) {
         }
     }
 
-    // 3. If HTTP_PROXY or HTTPS_PROXY is not set, check if 127.0.0.1:10808 is listening or available,
-    // and set HTTP_PROXY and HTTPS_PROXY to http://127.0.0.1:10808.
+    // 3. Use a local proxy when none is named.
+    for (key, val) in found_proxy() {
+        builder.env(key, val);
+    }
+
+    builder.env("TERM", "xterm-256color");
+}
+
+/// If HTTP_PROXY or HTTPS_PROXY is not set and 127.0.0.1:10808 is listening, the
+/// variables that point Freebuff at it.
+pub fn found_proxy() -> Vec<(&'static str, &'static str)> {
+    let mut found = Vec::new();
     let has_http = var_is_set("HTTP_PROXY") || var_is_set("http_proxy");
     let has_https = var_is_set("HTTPS_PROXY") || var_is_set("https_proxy");
 
@@ -234,16 +250,15 @@ pub fn configure_command_env(builder: &mut CommandBuilder) {
         && is_port_listening("127.0.0.1:10808", std::time::Duration::from_millis(150))
     {
         if !has_http {
-            builder.env("HTTP_PROXY", "http://127.0.0.1:10808");
-            builder.env("http_proxy", "http://127.0.0.1:10808");
+            found.push(("HTTP_PROXY", "http://127.0.0.1:10808"));
+            found.push(("http_proxy", "http://127.0.0.1:10808"));
         }
         if !has_https {
-            builder.env("HTTPS_PROXY", "http://127.0.0.1:10808");
-            builder.env("https_proxy", "http://127.0.0.1:10808");
+            found.push(("HTTPS_PROXY", "http://127.0.0.1:10808"));
+            found.push(("https_proxy", "http://127.0.0.1:10808"));
         }
     }
-
-    builder.env("TERM", "xterm-256color");
+    found
 }
 
 /// What a terminal answers `ESC[6n` with: cursor at row 1, column 1.

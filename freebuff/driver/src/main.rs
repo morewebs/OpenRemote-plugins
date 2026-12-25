@@ -1,10 +1,12 @@
 //! OpenRemote harness driver for the Freebuff CLI.
 //!
-//! Three modes, all specified in `PROTOCOL.md`:
+//! Its modes, all specified in `PROTOCOL.md`:
 //!
 //! * `--probe` prints one JSON line about the CLI on this machine and exits.
 //! * `--catalog` opens Freebuff's model picker, writes `models.json` next to
 //!   the driver, and prints the same JSON on one line.
+//! * `--login`, `--status` and `--logout` sign an added account in and out, in
+//!   the folder that `FREEBUFF_CONFIG_DIR` names.
 //! * with no arguments it speaks protocol v1 on stdin and stdout: one JSON
 //!   command per line in, one JSON event per line out, diagnostics on stderr.
 //!
@@ -12,6 +14,7 @@
 //! ConPTY and types prompts into it; the events come from the chat store
 //! Freebuff writes, never from scraping the screen.
 
+mod account;
 mod catalog;
 mod chatdir;
 mod keys;
@@ -31,10 +34,13 @@ freebuff-driver - OpenRemote harness driver for the Freebuff CLI
 
   freebuff-driver --probe     print one JSON line: available, version, signed_in, reason
   freebuff-driver --catalog   read Freebuff's model picker, write models.json, print one JSON line
+  freebuff-driver --login     sign in to the account in FREEBUFF_CONFIG_DIR
+  freebuff-driver --status    print one JSON line about it: signed_in, identity
+  freebuff-driver --logout    sign it out
   freebuff-driver             speak driver protocol v1 on stdin and stdout
   freebuff-driver --help      this text
 
-Exit codes: 0 ok, 1 the session ended with an error, 2 bad arguments.
+Exit codes: 0 ok, 1 the session or the account command failed, 2 bad arguments.
 ";
 
 fn main() {
@@ -55,6 +61,9 @@ fn main() {
             // console can show.
             catalog::run()
         }
+        Some("--login") => exit_code(account::login()),
+        Some("--status") => exit_code(account::status()),
+        Some("--logout") => exit_code(account::logout()),
         Some("--help") | Some("-h") => {
             let _ = std::io::stdout().write_all(USAGE.as_bytes());
             0
@@ -64,13 +73,17 @@ fn main() {
             eprintln!("{USAGE}");
             2
         }
-        None => match session::run() {
-            Ok(()) => 0,
-            Err(reason) => {
-                eprintln!("freebuff-driver: {reason}");
-                1
-            }
-        },
+        None => exit_code(session::run()),
     };
     std::process::exit(code);
+}
+
+fn exit_code(result: Result<(), String>) -> i32 {
+    match result {
+        Ok(()) => 0,
+        Err(reason) => {
+            eprintln!("freebuff-driver: {reason}");
+            1
+        }
+    }
 }

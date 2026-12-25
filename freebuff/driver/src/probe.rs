@@ -47,11 +47,25 @@ impl ProbeReport {
     }
 }
 
-/// Freebuff's own config directory: `%USERPROFILE%\.config\manicode` on
-/// Windows, `$HOME/.config/manicode` elsewhere.
-pub fn manicode_dir() -> Option<PathBuf> {
+/// Where Freebuff is installed, and where it keeps the person's own sign-in:
+/// `%USERPROFILE%\.config\manicode` on Windows, `$HOME/.config/manicode`
+/// elsewhere.
+pub fn install_dir() -> Option<PathBuf> {
     let home = home_dir()?;
     Some(home.join(".config").join("manicode"))
+}
+
+/// The folder Freebuff was told to use instead. RMA names an added account's
+/// folder this way.
+pub fn account_dir() -> Option<PathBuf> {
+    std::env::var_os("FREEBUFF_CONFIG_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Where Freebuff keeps its sign-in and its chats.
+pub fn config_dir() -> Option<PathBuf> {
+    account_dir().or_else(install_dir)
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -67,11 +81,11 @@ fn home_dir() -> Option<PathBuf> {
 
 /// Resolve the Freebuff executable.
 ///
-/// Order, as in the design: the binary beside Freebuff's own config, then
+/// Order, as in the design: the binary in Freebuff's own folder, then
 /// `freebuff` on PATH. On Windows the PATH search skips `.cmd` and `.bat`
 /// shims, because the npm launcher waits on a TTY and would hang the driver.
 pub fn freebuff_path() -> Option<PathBuf> {
-    if let Some(dir) = manicode_dir() {
+    if let Some(dir) = install_dir() {
         let candidates: &[&str] = if cfg!(windows) {
             &["freebuff.exe", "freebuff"]
         } else {
@@ -105,9 +119,9 @@ pub fn freebuff_path() -> Option<PathBuf> {
 }
 
 /// Whether Freebuff looks signed in: only the presence of its credentials
-/// file is checked. Its contents are never read, printed or logged.
+/// file is checked.
 pub fn credentials_present() -> Option<bool> {
-    let dir = manicode_dir()?;
+    let dir = config_dir()?;
     Some(dir.join("credentials.json").is_file())
 }
 
@@ -280,11 +294,11 @@ pub struct Preflight {
     pub version: String,
 }
 
-/// The three checks every mode makes before it starts the TUI: the CLI is
-/// where the driver expects it, it is new enough to be measured against, and
-/// it is signed in. The reasons are the sentences the console shows, so a
-/// person can fix them without reading this source.
-pub fn preflight() -> Result<Preflight, String> {
+/// The two checks before Freebuff is run at all: the CLI is where the driver
+/// expects it, and it is new enough to be measured against. The reasons are
+/// the sentences the console shows, so a person can fix them without reading
+/// this source.
+pub fn usable_cli() -> Result<Preflight, String> {
     let exe = match freebuff_path() {
         Some(exe) => exe,
         None => return Err(NOT_INSTALLED.to_string()),
@@ -292,11 +306,21 @@ pub fn preflight() -> Result<Preflight, String> {
 
     let version = read_version(&exe)?;
 
-    if let Some(refusal) = version_refusal(&version) {
-        return Err(refusal);
+    match version_refusal(&version) {
+        Some(refusal) => Err(refusal),
+        None => Ok(Preflight { exe, version }),
     }
+}
 
+/// What every mode checks before it starts the TUI: a usable CLI that is
+/// signed in.
+pub fn preflight() -> Result<Preflight, String> {
+    let ready = usable_cli()?;
     match credentials_present() {
+        Some(false) if account_dir().is_some() => Err(
+            "This Freebuff account is not signed in. Reconnect it, then start the chat again"
+                .to_string(),
+        ),
         Some(false) => Err(
             "Freebuff is not signed in; run `freebuff login` once in a terminal, \
              then start the chat again"
@@ -304,7 +328,7 @@ pub fn preflight() -> Result<Preflight, String> {
         ),
         // An unreadable config directory is not proof of anything either way:
         // the CLI was found, so let it start and speak for itself.
-        Some(true) | None => Ok(Preflight { exe, version }),
+        Some(true) | None => Ok(ready),
     }
 }
 

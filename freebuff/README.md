@@ -30,8 +30,8 @@ from.
 * Freebuff CLI **0.2.35 or newer**, installed at
   `%USERPROFILE%\.config\manicode\freebuff.exe`.
 * A Freebuff sign-in. Run `freebuff login` once in a real terminal. This plugin
-  never handles your credentials: it checks that `credentials.json` exists and
-  never reads it.
+  never reads your token: for the sign-in you already have it only checks that
+  `credentials.json` exists.
 * About 2 seconds per chat start: the driver asks the CLI for its version, then
   waits for the TUI to paint before it types anything. A chat that has to move
   Freebuff to a different model takes a few seconds more, because the driver
@@ -88,6 +88,9 @@ so instead of pretending to be ready.
   servers" wording the turn ends in about a second.
 * Stop and resume: the chat id Freebuff writes is reported as `session_ref`,
   and resuming starts the CLI with `--continue <id>`.
+* Several accounts, in an RMA that has App accounts. Each one signs in on
+  Freebuff's own page and has a folder of its own, with its own chats. A chat on
+  an account never uses your usual sign-in or `CODEBUFF_API_KEY`.
 * Interrupt: Escape, then Ctrl-C if the TUI is still working, then a turn that
   is honestly reported as interrupted.
 * Shutdown: the CLI is terminated with the chat.
@@ -155,8 +158,9 @@ know them:
   question, you get a diagnostic quoting the screen rather than a guessed
   decision.
 * **No context window and no cost.** The CLI reports neither to a client.
-* **No sign-in relay.** If you are signed out, the chat refuses to start and
-  tells you to run `freebuff login` in a terminal.
+* **No sign-in relay for your usual sign-in.** If you are signed out, the chat
+  refuses to start and tells you to run `freebuff login` in a terminal. An
+  account you add in RMA signs in from RMA.
 * **No prompt argument, no `--print`, no `--json`.** Freebuff 0.2.35 has none
   of these, which is why the driver owns a pseudo terminal at all.
 
@@ -232,7 +236,8 @@ Verified on the machine this was built on, against Freebuff 0.2.35:
 * The catalog refresh: refused while a chat was alive and accepted after it
   stopped, with the capture time moving forward.
 
-Not verified in this round: a resume (`--continue`), and a turn long enough to
+Not verified yet: signing in to an added account, which was written from
+Freebuff's source. Not verified in this round either: a resume (`--continue`), and a turn long enough to
 stream several tool calls.
 
 One race worth knowing: Freebuff writes the reply into its transcript a moment

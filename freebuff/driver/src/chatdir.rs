@@ -19,9 +19,9 @@ pub struct ChatDir {
     pub id: String,
 }
 
-/// `~/.config/manicode/projects`.
+/// `~/.config/manicode/projects`, or the same in an added account's folder.
 pub fn projects_root() -> Option<PathBuf> {
-    crate::probe::manicode_dir().map(|dir| dir.join("projects"))
+    crate::probe::config_dir().map(|dir| dir.join("projects"))
 }
 
 /// The project directory Freebuff uses for a working directory: its basename,
